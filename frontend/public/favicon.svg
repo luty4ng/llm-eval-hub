@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <clipPath id="seal-clip">
+      <rect x="2" y="2" width="60" height="60" rx="12" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#seal-clip)">
+    <rect x="2" y="2" width="60" height="60" rx="12" fill="#1A2333" />
+    <rect x="2" y="2" width="60" height="7" fill="#6EA0E8" />
+  </g>
+  <rect
+    x="2"
+    y="2"
+    width="60"
+    height="60"
+    rx="12"
+    fill="none"
+    stroke="#6EA0E8"
+    stroke-opacity="0.65"
+    stroke-width="2.5"
+  />
+  <text
+    x="32"
+    y="45"
+    text-anchor="middle"
+    fill="#A9C7F5"
+    font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif"
+    font-size="34"
+    font-weight="800"
+  >夯</text>
+</svg>

@@ -306,7 +306,7 @@ export function App() {
 
       <footer className="mt-auto border-t border-line bg-surface py-5">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-ink-3 sm:px-6">
-          <span className="font-semibold text-ink-2">Eval Hub · 从夯到拉 LLM 实测平台</span>
+          <span className="font-semibold text-ink-2">从夯到拉，大模型测评</span>
           <span className="font-mono-num">Rust / Poem / SQLx / rmcp / React / Vite</span>
         </div>
       </footer>
