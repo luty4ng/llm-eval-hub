@@ -143,6 +143,7 @@ docker compose -f compose.server.yaml --env-file .env up -d
 | `get_topic` | 只读 | 获取主题完整 Prompt、验收标准与当前「从夯到拉」榜单 |
 | `get_eval_task` | 只读 | 通过复制的实例链接或 UUID 拉取评测任务与提交规范 |
 | `get_instance` | 只读 | 查看单个评测实例的遥测数据、评级、验收结果与源码文件列表 |
+| `create_topic` | 写入 | 创建新的评测主题（标题、Prompt、简介、分类、标签与验收标准） |
 | `create_eval_instance` | 写入 | 在指定主题下创建新的评测实例并返回提交令牌与 Agent 链接 |
 | `submit_eval_result` | 写入 | 回传耗时、Token、执行轨迹、验收清单、源码包与自包含 HTML 报告 |
 

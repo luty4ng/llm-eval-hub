@@ -26,7 +26,9 @@ use crate::{
     },
     mcp_tokens::bearer_owner,
     state::AppState,
-    topics::{self, AcceptanceCriterion, ListTopicsQuery},
+    topics::{
+        self, AcceptanceCriterion, AcceptanceCriterionInput, CreateTopicReq, ListTopicsQuery,
+    },
 };
 
 const MAX_MCP_REQUEST_BYTES: usize = 32 * 1024 * 1024;
@@ -110,6 +112,38 @@ struct TopicDetailMcp {
     tags: Vec<String>,
     instances: Vec<RankedInstanceMcp>,
     topic_page: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct CreateTopicArgs {
+    /// Topic title (1-100 chars).
+    title: String,
+    /// Full evaluation prompt given to coding agents (1-30,000 chars).
+    prompt: String,
+    /// Optional custom URL slug (auto-generated from title if omitted).
+    slug: Option<String>,
+    /// Optional short summary (up to 280 chars).
+    summary: Option<String>,
+    /// Optional category, e.g. `game_dev`, `shader`, `frontend`, `algorithm`, `fullstack`, `general`.
+    category: Option<String>,
+    /// Optional tags (up to 5).
+    tags: Option<Vec<String>>,
+    /// Optional structured acceptance criteria checklist.
+    acceptance_criteria: Option<Vec<AcceptanceCriterionInput>>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct CreatedTopicMcp {
+    id: String,
+    slug: String,
+    title: String,
+    summary: String,
+    prompt: String,
+    acceptance_criteria: Vec<AcceptanceCriterion>,
+    category: String,
+    tags: Vec<String>,
+    topic_page: String,
+    topic_url: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -327,6 +361,57 @@ impl EvalHubMcp {
                     acceptance_total: i.acceptance_total,
                 })
                 .collect(),
+        }))
+    }
+
+    #[tool(annotations(
+        read_only_hint = false,
+        destructive_hint = false,
+        idempotent_hint = false,
+        open_world_hint = false
+    ))]
+    /// Create a new LLM evaluation topic with title, prompt, optional summary, category, tags, and acceptance criteria.
+    async fn create_topic(
+        &self,
+        Parameters(args): Parameters<CreateTopicArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<CreatedTopicMcp>, String> {
+        let user_id = AuthUser::from_request(&parts);
+        let slug = topics::create_topic_internal(
+            &self.state,
+            user_id,
+            None,
+            CreateTopicReq {
+                title: args.title,
+                slug: args.slug,
+                summary: args.summary,
+                prompt: args.prompt,
+                category: args.category,
+                tags: args.tags,
+                acceptance_criteria: args.acceptance_criteria,
+                guest_nickname: None,
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let topic = topics::fetch_topic_by_slug_or_id(&self.state, &slug, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        let topic_page = format!("/t/{}", topic.slug);
+        let base = self.state.cfg.public_base_url.trim_end_matches('/');
+        let topic_url = format!("{base}{topic_page}");
+
+        Ok(Json(CreatedTopicMcp {
+            id: topic.id,
+            slug: topic.slug,
+            title: topic.title,
+            summary: topic.summary,
+            prompt: topic.prompt,
+            acceptance_criteria: topic.acceptance_criteria,
+            category: topic.category,
+            tags: topic.tags,
+            topic_page,
+            topic_url,
         }))
     }
 
@@ -617,6 +702,7 @@ mod tests {
             names,
             vec![
                 "create_eval_instance",
+                "create_topic",
                 "get_eval_task",
                 "get_instance",
                 "get_topic",
@@ -624,5 +710,64 @@ mod tests {
                 "submit_eval_result"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn mcp_creates_topic() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let state = AppState {
+            db: pool,
+            cfg: Arc::new(AppConfig {
+                data_dir: dir.path().to_path_buf(),
+                frontend_dir: dir.path().join("frontend"),
+                cookie_secure: false,
+                public_base_url: "https://eval.example.com".to_owned(),
+            }),
+        };
+
+        let ep = endpoint(state, None);
+        let req = Request::builder()
+            .uri("/mcp".parse().unwrap())
+            .method(Method::POST)
+            .header("host", "127.0.0.1:8080")
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .header("mcp-protocol-version", "2025-11-25")
+            .body(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_topic",
+                        "arguments": {
+                            "title": "3D Cloth Simulation",
+                            "slug": "cloth-sim",
+                            "summary": "Real-time PBD cloth benchmark",
+                            "prompt": "Build a WebGL2 PBD cloth simulation.",
+                            "category": "shader",
+                            "tags": ["WebGL2", "Physics"],
+                            "acceptance_criteria": [
+                                {"title": "60 FPS simulation", "weight": 50}
+                            ]
+                        }
+                    }
+                })
+                .to_string(),
+            );
+
+        let resp = ep.call(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.into_body().into_json().await.unwrap();
+        assert_eq!(body["result"]["isError"], Value::Bool(false));
+        let structured = &body["result"]["structuredContent"];
+        assert_eq!(structured["slug"], "cloth-sim");
+        assert_eq!(structured["topic_url"], "https://eval.example.com/t/cloth-sim");
+        assert_eq!(structured["acceptance_criteria"][0]["title"], "60 FPS simulation");
     }
 }

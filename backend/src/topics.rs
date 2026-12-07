@@ -133,12 +133,16 @@ pub struct UpdateTopicReq {
     pub acceptance_criteria: Option<Vec<AcceptanceCriterionInput>>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, JsonSchema)]
 pub struct AcceptanceCriterionInput {
+    /// Optional criterion ID (defaults to `c1`, `c2`, ...).
     pub id: Option<String>,
+    /// Concise acceptance criterion title (up to 120 chars).
     pub title: String,
+    /// Optional detailed verification description (up to 400 chars).
     #[serde(default)]
     pub description: String,
+    /// Optional relative weight (1-100, defaults to 1).
     #[serde(default = "default_weight")]
     pub weight: i32,
 }
@@ -521,12 +525,12 @@ pub async fn get_topic(
     Ok(Json(topic))
 }
 
-#[handler]
-pub async fn create_topic(
-    Data(state): Data<&AppState>,
-    jar: &CookieJar,
-    Json(req): Json<CreateTopicReq>,
-) -> AppResult<(StatusCode, Json<TopicDetail>)> {
+pub async fn create_topic_internal(
+    state: &AppState,
+    user_id: Option<&str>,
+    guest_id: Option<&str>,
+    req: CreateTopicReq,
+) -> AppResult<String> {
     let title = req.title.trim();
     if title.is_empty() || title.chars().count() > 100 {
         return Err(AppError::bad_request("主题标题须为 1–100 个字符"));
@@ -540,7 +544,6 @@ pub async fn create_topic(
         return Err(AppError::bad_request("主题简介最多 280 个字符"));
     }
 
-    let actor = resolve_or_create_actor(state, jar, req.guest_nickname.as_deref()).await?;
     let id = Uuid::new_v4().to_string();
     let base_slug = req
         .slug
@@ -585,13 +588,24 @@ pub async fn create_topic(
     .bind(serde_json::to_string(&criteria).unwrap_or_else(|_| "[]".to_owned()))
     .bind(&category)
     .bind(serde_json::to_string(&tags).unwrap_or_else(|_| "[]".to_owned()))
-    .bind(actor.user_id())
-    .bind(actor.guest_id())
+    .bind(user_id)
+    .bind(guest_id)
     .bind(&now)
     .bind(&now)
     .execute(&state.db)
     .await?;
 
+    Ok(slug)
+}
+
+#[handler]
+pub async fn create_topic(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    Json(req): Json<CreateTopicReq>,
+) -> AppResult<(StatusCode, Json<TopicDetail>)> {
+    let actor = resolve_or_create_actor(state, jar, req.guest_nickname.as_deref()).await?;
+    let slug = create_topic_internal(state, actor.user_id(), actor.guest_id(), req).await?;
     let detail = fetch_topic_by_slug_or_id(state, &slug, Some(&actor)).await?;
     Ok((StatusCode::CREATED, Json(detail)))
 }
