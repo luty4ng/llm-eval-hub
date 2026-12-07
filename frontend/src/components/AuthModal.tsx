@@ -56,13 +56,6 @@ export function AuthModal({ initialMode, guest, onClose, onSuccess }: AuthModalP
     }
   }
 
-  function fillDemoAdmin() {
-    setMode('login');
-    setUsername('admin');
-    setPassword('admin123');
-    setError(null);
-  }
-
   return (
     <dialog
       ref={dialogRef}
@@ -194,16 +187,6 @@ export function AuthModal({ initialMode, guest, onClose, onSuccess }: AuthModalP
             {busy ? '正在提交...' : mode === 'login' ? '登录账号' : '创建账号并绑定记录'}
           </button>
         </form>
-
-        <div className="mt-4 flex items-center justify-end border-t border-line pt-3 text-xs">
-          <button
-            type="button"
-            onClick={fillDemoAdmin}
-            className="font-semibold text-accent-soft-ink hover:underline"
-          >
-            填入本地管理员 (admin)
-          </button>
-        </div>
       </div>
     </dialog>
   );

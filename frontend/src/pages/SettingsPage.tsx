@@ -240,7 +240,7 @@ export function SettingsPage({
                   applyCustomHex(customHexDraft);
                 }
               }}
-              placeholder="#D49B42"
+              placeholder="#6EA0E8"
               className="h-8 w-24 rounded-md border border-line bg-surface px-2 font-mono-num text-xs text-ink"
             />
             <button

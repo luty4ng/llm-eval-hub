@@ -26,42 +26,19 @@ export interface AccentPreset {
   light: AccentTokens;
 }
 
-export const STORAGE_KEY = 'eval_hub_theme_v1';
+export const STORAGE_KEY = 'eval_hub_theme_v2';
 
 export const DEFAULT_THEME: ThemeConfig = {
   mode: 'dark',
-  accent: 'amber',
-  customHex: '#D49B42',
+  accent: 'cobalt',
+  customHex: '#6EA0E8',
 };
 
 export const ACCENT_PRESETS: AccentPreset[] = [
   {
-    id: 'amber',
-    name: '哑光琥珀',
-    desc: '方案 C 默认主题色，暖金低饱和',
-    dark: {
-      accent: '#D49B42',
-      accentHover: '#C38A30',
-      accentInk: '#131416',
-      accentSoft: '#272219',
-      accentSoftInk: '#EBC075',
-      t1Bg: '#2B2418',
-      t1Ink: '#EBC075',
-    },
-    light: {
-      accent: '#9A6310',
-      accentHover: '#82520B',
-      accentInk: '#FFFFFF',
-      accentSoft: '#FBF3E4',
-      accentSoftInk: '#7A4B08',
-      t1Bg: '#9A6310',
-      t1Ink: '#FFFFFF',
-    },
-  },
-  {
     id: 'cobalt',
     name: '克制钴蓝',
-    desc: '理性冷静，偏技术评测风格',
+    desc: '默认主题色，理性冷静，偏技术评测风格',
     dark: {
       accent: '#6EA0E8',
       accentHover: '#588CD8',
@@ -78,6 +55,29 @@ export const ACCENT_PRESETS: AccentPreset[] = [
       accentSoft: '#E8F0FC',
       accentSoftInk: '#1A3F7A',
       t1Bg: '#245299',
+      t1Ink: '#FFFFFF',
+    },
+  },
+  {
+    id: 'amber',
+    name: '哑光琥珀',
+    desc: '暖金低饱和',
+    dark: {
+      accent: '#D49B42',
+      accentHover: '#C38A30',
+      accentInk: '#131416',
+      accentSoft: '#272219',
+      accentSoftInk: '#EBC075',
+      t1Bg: '#2B2418',
+      t1Ink: '#EBC075',
+    },
+    light: {
+      accent: '#9A6310',
+      accentHover: '#82520B',
+      accentInk: '#FFFFFF',
+      accentSoft: '#FBF3E4',
+      accentSoftInk: '#7A4B08',
+      t1Bg: '#9A6310',
       t1Ink: '#FFFFFF',
     },
   },
@@ -208,7 +208,7 @@ export function normalizeHex(input: string, fallback = DEFAULT_THEME.customHex):
 }
 
 export function deriveCustomAccentTokens(rawHex: string, mode: ThemeMode): AccentTokens {
-  const base = parseHex(rawHex) ?? [212, 155, 66];
+  const base = parseHex(rawHex) ?? [110, 160, 232];
   const darkSurface: [number, number, number] = [27, 28, 31];
   const lightSurface: [number, number, number] = [255, 255, 255];
   const darkInk: [number, number, number] = [19, 20, 22];
@@ -283,7 +283,7 @@ export function loadThemeConfig(): ThemeConfig {
     const validPresets: AccentPresetId[] = ['amber', 'cobalt', 'pine', 'rust', 'mono', 'custom'];
     const accent: AccentPresetId = validPresets.includes(parsed.accent as AccentPresetId)
       ? (parsed.accent as AccentPresetId)
-      : 'amber';
+      : 'cobalt';
     const customHex = normalizeHex(parsed.customHex ?? DEFAULT_THEME.customHex);
     return { mode, accent, customHex };
   } catch {
