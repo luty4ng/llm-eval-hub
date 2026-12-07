@@ -13,8 +13,11 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  const directBackendUrl = 'http://127.0.0.1:8080/mcp';
-  const sameOriginUrl = `${window.location.origin}/mcp`;
+  const isLocalDev =
+    window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+  const mcpUrl = `${window.location.origin}/mcp`;
+  const localDirectUrl =
+    isLocalDev && window.location.port !== '8080' ? 'http://127.0.0.1:8080/mcp' : null;
 
   useEffect(() => {
     const d = dialogRef.current;
@@ -43,7 +46,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
           mcpServers: {
             'llm-eval-hub': {
               type: 'http',
-              url: directBackendUrl,
+              url: mcpUrl,
             },
           },
         },
@@ -54,7 +57,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
     codex: {
       label: 'Codex',
       title: '~/.codex/config.toml',
-      code: `[mcp_servers.llm-eval-hub]\nurl = "${directBackendUrl}"`,
+      code: `[mcp_servers.llm-eval-hub]\nurl = "${mcpUrl}"`,
     },
     antigravity: {
       label: 'Antigravity',
@@ -63,7 +66,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         {
           mcpServers: {
             'llm-eval-hub': {
-              serverUrl: directBackendUrl,
+              serverUrl: mcpUrl,
             },
           },
         },
@@ -79,7 +82,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
           mcpServers: {
             'llm-eval-hub': {
               type: 'http',
-              url: directBackendUrl,
+              url: mcpUrl,
             },
           },
         },
@@ -96,7 +99,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
     config:
       serverName: llm-eval-hub
       transport: streamable-http
-      url: ${directBackendUrl}`,
+      url: ${mcpUrl}`,
     },
   };
 
@@ -136,18 +139,18 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
             <span className="text-xs font-medium text-ink-3">Streamable HTTP</span>
             <button
               type="button"
-              onClick={() => copy('url', directBackendUrl)}
+              onClick={() => copy('url', mcpUrl)}
               className="min-h-8 rounded border border-line bg-surface px-2.5 text-xs font-semibold text-ink hover:border-line-strong hover:bg-subtle"
             >
               {copiedKey === 'url' ? '已复制' : '复制地址'}
             </button>
           </div>
           <code className="mt-1.5 block font-mono-num text-sm font-semibold text-ink">
-            {directBackendUrl}
+            {mcpUrl}
           </code>
-          {sameOriginUrl !== directBackendUrl && (
+          {localDirectUrl && (
             <div className="mt-1 text-[11px] text-ink-3">
-              代理地址：<code className="font-mono-num text-ink-2">{sameOriginUrl}</code>
+              本地直连：<code className="font-mono-num text-ink-2">{localDirectUrl}</code>
             </div>
           )}
         </div>
