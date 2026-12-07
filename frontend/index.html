@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Eval Hub · 从夯到拉 LLM 实测平台</title>
+    <meta
+      name="description"
+      content="面向 Coding Agent 与大模型的从夯到拉公开评测平台：支持任意 Harness 与 LLM 实测，归档耗时、Token、轨迹、源码与沙盒 HTML 报告，支持 MCP 一键回传。"
+    />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('eval_hub_theme_v1');
+          if (raw) {
+            var cfg = JSON.parse(raw);
+            if (cfg && (cfg.mode === 'light' || cfg.mode === 'dark')) {
+              document.documentElement.dataset.mode = cfg.mode;
+              document.documentElement.style.colorScheme = cfg.mode;
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-bg text-ink antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
