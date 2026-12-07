@@ -13,6 +13,7 @@ import {
 } from '../api';
 import { ALL_TIERS, getTierMeta, type TierId } from '../tiers';
 import { CommentsPanel } from '../components/CommentsPanel';
+import { InfoTip } from '../components/InfoTip';
 import { Avatar } from '../components/Navbar';
 
 interface InstancePageProps {
@@ -471,13 +472,16 @@ export function InstancePage({
 
       {/* One-Click MCP Agent Bar */}
       <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface px-4 py-3">
-        <div className="min-w-0 flex-1 text-xs leading-5 text-ink">
-          <strong>Agent 一键评测与回传：</strong>
-          <span className="text-ink-3">
-            {effectiveToken
-              ? '当前链接已携带专属上传口令，复制到已接 MCP 的 Agent 对话框即可自动拉题并回传结果。'
-              : '复制公开链接可让 Agent 读取题目；如需自动回传，请用创建者身份访问或新建实例。'}
-          </span>
+        <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+          <span>MCP 一键评测</span>
+          <InfoTip
+            text={
+              effectiveToken
+                ? '链接已含上传口令，发给已接入 MCP 的 Agent 即可自动拉题并回传结果'
+                : '复制公开链接可读取题目；如需自动回传，请用创建者身份访问或新建实例'
+            }
+            align="left"
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -492,14 +496,14 @@ export function InstancePage({
             onClick={() => copy('prompt', agentPrompt)}
             className="min-h-9 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
           >
-            {copiedKey === 'prompt' ? '已复制指令' : '复制给 Agent 一键执行'}
+            {copiedKey === 'prompt' ? '已复制指令' : '复制给 Agent'}
           </button>
           <button
             type="button"
             onClick={onOpenMcpGuide}
             className="min-h-9 px-2 text-xs font-semibold text-accent-soft-ink hover:underline"
           >
-            MCP 配置
+            MCP
           </button>
         </div>
       </section>
@@ -737,12 +741,7 @@ export function InstancePage({
                 />
               </div>
             ) : (
-              <div className="py-16 text-center">
-                <h3 className="text-base font-bold text-ink">尚未上传 HTML 交互报告</h3>
-                <p className="mx-auto mt-1.5 max-w-md text-xs leading-6 text-ink-3">
-                  复制上方「一键指令」发给你的 Coding Agent，通过 MCP 自动回传完整源码、轨迹与可交互 HTML 报告，或点击右上角「手动上传 / 更新产物」。
-                </p>
-              </div>
+              <div className="py-12 text-center text-xs text-ink-3">暂无 HTML 交互报告</div>
             )}
           </div>
         )}
@@ -902,11 +901,11 @@ export function InstancePage({
           </div>
         )}
 
-        {/* Tab 4: Acceptance Checklist */}
+        {/* Tab 4: Acceptance Checklist (AI-generated per target) */}
         {activeTab === 'acceptance' && (
           <div className="p-4 sm:p-5">
             {instance.acceptance_results.length === 0 ? (
-              <p className="py-10 text-center text-sm text-ink-3">尚未记录结构化验收结果。</p>
+              <p className="py-10 text-center text-xs text-ink-3">暂无验收记录</p>
             ) : (
               <ul className="divide-y divide-line">
                 {instance.acceptance_results.map((item, idx) => (

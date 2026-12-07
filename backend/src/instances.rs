@@ -24,7 +24,7 @@ use crate::{
         sanitize_rel_path, save_inline_source_files, save_single_html_report, save_trajectory,
         save_zip_bundle,
     },
-    topics::{AuthorBadge, make_author_badge},
+    topics::{AuthorBadge, TierCounts, make_author_badge},
 };
 
 pub const VALID_TIERS: &[&str] = &[
@@ -1009,6 +1009,88 @@ pub async fn submit_instance_multipart(
     Ok(Json(detail))
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TierLogItem {
+    pub id: String,
+    pub instance_id: String,
+    pub instance_label: String,
+    pub from_tier: String,
+    pub to_tier: String,
+    pub from_rank: i64,
+    pub to_rank: i64,
+    pub reason: String,
+    pub operator_name: String,
+    pub created_at: String,
+}
+
+#[derive(FromRow)]
+struct TierSnapshotRow {
+    id: String,
+    topic_id: String,
+    llm_model: String,
+    harness: String,
+    tier: String,
+    tier_rank: i64,
+    tier_note: String,
+}
+
+#[derive(FromRow)]
+struct TierLogRow {
+    id: String,
+    instance_id: String,
+    instance_label: String,
+    from_tier: String,
+    to_tier: String,
+    from_rank: i64,
+    to_rank: i64,
+    reason: String,
+    operator_name: String,
+    created_at: String,
+}
+
+#[handler]
+pub async fn list_topic_tier_logs(
+    Data(state): Data<&AppState>,
+    PathParam(slug): PathParam<String>,
+) -> AppResult<Json<Vec<TierLogItem>>> {
+    let topic_id: String =
+        sqlx::query_scalar("SELECT id FROM eval_topics WHERE slug = ?1 OR id = ?1")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::not_found("评测主题不存在"))?;
+
+    let rows = sqlx::query_as::<_, TierLogRow>(
+        "SELECT l.id, l.instance_id, l.instance_label, l.from_tier, l.to_tier,
+                l.from_rank, l.to_rank, l.reason, u.display_name AS operator_name, l.created_at
+         FROM tier_change_logs l
+         JOIN users u ON u.id = l.operator_user_id
+         WHERE l.topic_id = ?1
+         ORDER BY l.created_at DESC
+         LIMIT 100",
+    )
+    .bind(&topic_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| TierLogItem {
+                id: r.id,
+                instance_id: r.instance_id,
+                instance_label: r.instance_label,
+                from_tier: r.from_tier,
+                to_tier: r.to_tier,
+                from_rank: r.from_rank,
+                to_rank: r.to_rank,
+                reason: r.reason,
+                operator_name: r.operator_name,
+                created_at: r.created_at,
+            })
+            .collect(),
+    ))
+}
+
 #[handler]
 pub async fn update_instance_tier(
     Data(state): Data<&AppState>,
@@ -1025,18 +1107,19 @@ pub async fn update_instance_tier(
         .map(|s| s.chars().take(400).collect::<String>());
     let now = Utc::now().to_rfc3339();
 
-    let exists: Option<i64> =
-        sqlx::query_scalar("SELECT tier_rank FROM eval_instances WHERE id = ?1")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some(current_rank) = exists else {
-        return Err(AppError::not_found("评测实例不存在"));
-    };
+    let prev = sqlx::query_as::<_, TierSnapshotRow>(
+        "SELECT id, topic_id, llm_model, harness, tier, tier_rank, tier_note
+         FROM eval_instances WHERE id = ?1",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("评测实例不存在"))?;
 
-    let rank = req.tier_rank.unwrap_or(current_rank);
+    let rank = req.tier_rank.unwrap_or(prev.tier_rank);
+    let next_note = tier_note.clone().unwrap_or_else(|| prev.tier_note.clone());
 
-    if let Some(note) = tier_note {
+    if let Some(note) = &tier_note {
         sqlx::query(
             "UPDATE eval_instances
              SET tier = ?1, tier_rank = ?2, tier_note = ?3, tier_updated_by = ?4, tier_updated_at = ?5, updated_at = ?5
@@ -1044,7 +1127,7 @@ pub async fn update_instance_tier(
         )
         .bind(tier)
         .bind(rank)
-        .bind(&note)
+        .bind(note)
         .bind(&admin.id)
         .bind(&now)
         .bind(&id)
@@ -1061,6 +1144,34 @@ pub async fn update_instance_tier(
         .bind(&admin.id)
         .bind(&now)
         .bind(&id)
+        .execute(&state.db)
+        .await?;
+    }
+
+    if prev.tier != tier || prev.tier_rank != rank || prev.tier_note != next_note {
+        let label = format!("{} @ {}", prev.llm_model, prev.harness);
+        let log_reason = if prev.tier_note != next_note {
+            next_note
+        } else {
+            String::new()
+        };
+        sqlx::query(
+            "INSERT INTO tier_change_logs (
+                id, topic_id, instance_id, instance_label, from_tier, to_tier,
+                from_rank, to_rank, reason, operator_user_id, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&prev.topic_id)
+        .bind(&prev.id)
+        .bind(&label)
+        .bind(&prev.tier)
+        .bind(tier)
+        .bind(prev.tier_rank)
+        .bind(rank)
+        .bind(&log_reason)
+        .bind(&admin.id)
+        .bind(&now)
         .execute(&state.db)
         .await?;
     }
@@ -1085,19 +1196,37 @@ pub async fn reorder_topic_tiers(
             .await?
             .ok_or_else(|| AppError::not_found("评测主题不存在"))?;
 
+    let snapshots: Vec<TierSnapshotRow> = sqlx::query_as(
+        "SELECT id, topic_id, llm_model, harness, tier, tier_rank, tier_note
+         FROM eval_instances WHERE topic_id = ?1",
+    )
+    .bind(&topic_id)
+    .fetch_all(&state.db)
+    .await?;
+    let prev_map: BTreeMap<String, TierSnapshotRow> =
+        snapshots.into_iter().map(|s| (s.id.clone(), s)).collect();
+
     let now = Utc::now().to_rfc3339();
     let mut tx = state.db.begin().await?;
+    let mut tier_changes: Vec<(&TierSnapshotRow, String, i64, String)> = Vec::new();
+    let mut rank_only_changes: Vec<(&TierSnapshotRow, String, i64)> = Vec::new();
+
     for p in req.placements {
-        let tier = validate_tier(&p.tier)?;
-        if let Some(note) = p.tier_note {
+        let tier = validate_tier(&p.tier)?.to_owned();
+        let note_clean = p
+            .tier_note
+            .as_deref()
+            .map(|n| n.trim().chars().take(400).collect::<String>());
+
+        if let Some(note) = &note_clean {
             sqlx::query(
                 "UPDATE eval_instances
                  SET tier = ?1, tier_rank = ?2, tier_note = ?3, tier_updated_by = ?4, tier_updated_at = ?5, updated_at = ?5
                  WHERE id = ?6 AND topic_id = ?7",
             )
-            .bind(tier)
+            .bind(&tier)
             .bind(p.tier_rank)
-            .bind(note.trim().chars().take(400).collect::<String>())
+            .bind(note)
             .bind(&admin.id)
             .bind(&now)
             .bind(&p.instance_id)
@@ -1110,7 +1239,7 @@ pub async fn reorder_topic_tiers(
                  SET tier = ?1, tier_rank = ?2, tier_updated_by = ?3, tier_updated_at = ?4, updated_at = ?4
                  WHERE id = ?5 AND topic_id = ?6",
             )
-            .bind(tier)
+            .bind(&tier)
             .bind(p.tier_rank)
             .bind(&admin.id)
             .bind(&now)
@@ -1119,7 +1248,74 @@ pub async fn reorder_topic_tiers(
             .execute(&mut *tx)
             .await?;
         }
+
+        if let Some(prev) = prev_map.get(&p.instance_id) {
+            let note_changed = note_clean
+                .as_ref()
+                .map(|n| n != &prev.tier_note)
+                .unwrap_or(false);
+            if prev.tier != tier || note_changed {
+                tier_changes.push((
+                    prev,
+                    tier,
+                    p.tier_rank,
+                    if note_changed {
+                        note_clean.unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                ));
+            } else if prev.tier_rank != p.tier_rank {
+                rank_only_changes.push((prev, tier, p.tier_rank));
+            }
+        }
     }
+
+    if !tier_changes.is_empty() {
+        for (prev, new_tier, new_rank, reason) in tier_changes {
+            let label = format!("{} @ {}", prev.llm_model, prev.harness);
+            sqlx::query(
+                "INSERT INTO tier_change_logs (
+                    id, topic_id, instance_id, instance_label, from_tier, to_tier,
+                    from_rank, to_rank, reason, operator_user_id, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(&topic_id)
+            .bind(&prev.id)
+            .bind(&label)
+            .bind(&prev.tier)
+            .bind(new_tier)
+            .bind(prev.tier_rank)
+            .bind(new_rank)
+            .bind(&reason)
+            .bind(&admin.id)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else if let Some((prev, new_tier, new_rank)) = rank_only_changes.first() {
+        let label = format!("{} @ {}", prev.llm_model, prev.harness);
+        sqlx::query(
+            "INSERT INTO tier_change_logs (
+                id, topic_id, instance_id, instance_label, from_tier, to_tier,
+                from_rank, to_rank, reason, operator_user_id, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&topic_id)
+        .bind(&prev.id)
+        .bind(&label)
+        .bind(&prev.tier)
+        .bind(new_tier)
+        .bind(prev.tier_rank)
+        .bind(*new_rank)
+        .bind(&admin.id)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     tx.commit().await?;
 
     let actor = Actor::User(admin);
@@ -1267,6 +1463,230 @@ pub async fn delete_instance(
         .await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelTaskEntry {
+    pub instance_id: String,
+    pub topic_slug: String,
+    pub topic_title: String,
+    pub harness: String,
+    pub tier: String,
+    pub status: String,
+    pub duration_ms: i64,
+    pub total_tokens: i64,
+    pub artifact_size_bytes: i64,
+    pub acceptance_passed: i64,
+    pub acceptance_total: i64,
+    pub tier_note: String,
+    pub summary: String,
+    pub report_url: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelOverviewItem {
+    pub llm_model: String,
+    pub harnesses: Vec<String>,
+    pub total_runs: i64,
+    pub ranked_runs: i64,
+    pub tier_counts: TierCounts,
+    pub avg_score: f64,
+    pub avg_duration_ms: i64,
+    pub avg_total_tokens: i64,
+    pub acceptance_passed: i64,
+    pub acceptance_total: i64,
+    pub entries: Vec<ModelTaskEntry>,
+}
+
+#[derive(FromRow)]
+struct ModelInstanceRow {
+    id: String,
+    topic_slug: String,
+    topic_title: String,
+    harness: String,
+    llm_model: String,
+    status: String,
+    tier: String,
+    tier_note: String,
+    summary: String,
+    duration_ms: i64,
+    total_tokens: i64,
+    artifact_size_bytes: i64,
+    acceptance_passed: i64,
+    acceptance_total: i64,
+    report_bundle_id: Option<String>,
+    report_entry_file: Option<String>,
+    updated_at: String,
+}
+
+#[handler]
+pub async fn list_models_overview(
+    Data(state): Data<&AppState>,
+) -> AppResult<Json<Vec<ModelOverviewItem>>> {
+    let rows: Vec<ModelInstanceRow> = sqlx::query_as(
+        "SELECT i.id, t.slug AS topic_slug, t.title AS topic_title,
+                i.harness, i.llm_model, i.status, i.tier, i.tier_note, i.summary,
+                i.duration_ms, i.total_tokens, i.artifact_size_bytes,
+                i.acceptance_passed, i.acceptance_total,
+                i.report_bundle_id, i.report_entry_file, i.updated_at
+         FROM eval_instances i
+         JOIN eval_topics t ON t.id = i.topic_id
+         ORDER BY i.updated_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    struct Accum {
+        llm_model: String,
+        harnesses: Vec<String>,
+        tier_counts: TierCounts,
+        ranked_runs: i64,
+        score_sum: f64,
+        dur_sum: i64,
+        dur_cnt: i64,
+        tok_sum: i64,
+        tok_cnt: i64,
+        acc_passed: i64,
+        acc_total: i64,
+        entries: Vec<ModelTaskEntry>,
+    }
+
+    let mut map: BTreeMap<String, Accum> = BTreeMap::new();
+    for r in rows {
+        let key = r.llm_model.trim().to_ascii_lowercase();
+        let entry_acc = map.entry(key).or_insert_with(|| Accum {
+            llm_model: r.llm_model.trim().to_owned(),
+            harnesses: Vec::new(),
+            tier_counts: TierCounts::default(),
+            ranked_runs: 0,
+            score_sum: 0.0,
+            dur_sum: 0,
+            dur_cnt: 0,
+            tok_sum: 0,
+            tok_cnt: 0,
+            acc_passed: 0,
+            acc_total: 0,
+            entries: Vec::new(),
+        });
+
+        if !entry_acc.harnesses.iter().any(|h| h == &r.harness) {
+            entry_acc.harnesses.push(r.harness.clone());
+        }
+        match r.tier.as_str() {
+            "hang" => {
+                entry_acc.tier_counts.hang += 1;
+                entry_acc.ranked_runs += 1;
+                entry_acc.score_sum += 5.0;
+            }
+            "dingji" => {
+                entry_acc.tier_counts.dingji += 1;
+                entry_acc.ranked_runs += 1;
+                entry_acc.score_sum += 4.0;
+            }
+            "renshangren" => {
+                entry_acc.tier_counts.renshangren += 1;
+                entry_acc.ranked_runs += 1;
+                entry_acc.score_sum += 3.0;
+            }
+            "npc" => {
+                entry_acc.tier_counts.npc += 1;
+                entry_acc.ranked_runs += 1;
+                entry_acc.score_sum += 2.0;
+            }
+            "lawanle" => {
+                entry_acc.tier_counts.lawanle += 1;
+                entry_acc.ranked_runs += 1;
+                entry_acc.score_sum += 1.0;
+            }
+            _ => {
+                entry_acc.tier_counts.unranked += 1;
+            }
+        }
+        if r.duration_ms > 0 {
+            entry_acc.dur_sum += r.duration_ms;
+            entry_acc.dur_cnt += 1;
+        }
+        if r.total_tokens > 0 {
+            entry_acc.tok_sum += r.total_tokens;
+            entry_acc.tok_cnt += 1;
+        }
+        entry_acc.acc_passed += r.acceptance_passed;
+        entry_acc.acc_total += r.acceptance_total;
+
+        let report_url = match (r.report_bundle_id, r.report_entry_file) {
+            (Some(bundle), Some(entry)) => Some(format!("/report-files/{bundle}/{entry}")),
+            _ => None,
+        };
+        entry_acc.entries.push(ModelTaskEntry {
+            instance_id: r.id,
+            topic_slug: r.topic_slug,
+            topic_title: r.topic_title,
+            harness: r.harness,
+            tier: r.tier,
+            status: r.status,
+            duration_ms: r.duration_ms,
+            total_tokens: r.total_tokens,
+            artifact_size_bytes: r.artifact_size_bytes,
+            acceptance_passed: r.acceptance_passed,
+            acceptance_total: r.acceptance_total,
+            tier_note: r.tier_note,
+            summary: r.summary,
+            report_url,
+            updated_at: r.updated_at,
+        });
+    }
+
+    let tier_order = |t: &str| -> u8 {
+        match t {
+            "hang" => 0,
+            "dingji" => 1,
+            "renshangren" => 2,
+            "npc" => 3,
+            "lawanle" => 4,
+            _ => 5,
+        }
+    };
+
+    let mut out: Vec<ModelOverviewItem> = map
+        .into_values()
+        .map(|mut a| {
+            a.entries.sort_by(|x, y| {
+                tier_order(&x.tier)
+                    .cmp(&tier_order(&y.tier))
+                    .then_with(|| y.updated_at.cmp(&x.updated_at))
+            });
+            let total_runs = a.entries.len() as i64;
+            let avg_score = if a.ranked_runs > 0 {
+                (a.score_sum / a.ranked_runs as f64 * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
+            ModelOverviewItem {
+                llm_model: a.llm_model,
+                harnesses: a.harnesses,
+                total_runs,
+                ranked_runs: a.ranked_runs,
+                tier_counts: a.tier_counts,
+                avg_score,
+                avg_duration_ms: if a.dur_cnt > 0 { a.dur_sum / a.dur_cnt } else { 0 },
+                avg_total_tokens: if a.tok_cnt > 0 { a.tok_sum / a.tok_cnt } else { 0 },
+                acceptance_passed: a.acc_passed,
+                acceptance_total: a.acc_total,
+                entries: a.entries,
+            }
+        })
+        .collect();
+
+    out.sort_by(|a, b| {
+        b.avg_score
+            .partial_cmp(&a.avg_score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.total_runs.cmp(&a.total_runs))
+            .then_with(|| a.llm_model.cmp(&b.llm_model))
+    });
+
+    Ok(Json(out))
 }
 
 #[cfg(test)]

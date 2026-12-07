@@ -81,20 +81,6 @@ export function getTierMeta(tier: string): TierMeta {
   return ALL_TIERS.find((t) => t.id === tier) ?? UNRANKED_TIER;
 }
 
-export const CATEGORIES = [
-  { id: 'all', label: '全部领域' },
-  { id: 'game_dev', label: '游戏开发' },
-  { id: 'shader', label: '图形与 Shader' },
-  { id: 'frontend', label: '前端交互' },
-  { id: 'algorithm', label: '算法可视化' },
-  { id: 'fullstack', label: '全栈工程' },
-  { id: 'other', label: '综合能力' },
-] as const;
-
-export function categoryLabel(id: string): string {
-  return CATEGORIES.find((c) => c.id === id)?.label ?? id;
-}
-
 export const HARNESS_PRESETS = [
   'Claude Code',
   'Codex',

@@ -157,6 +157,51 @@ export interface InstanceDetail extends InstanceItem {
   source_files: SourceFileEntry[];
 }
 
+export interface ModelTaskEntry {
+  instance_id: string;
+  topic_slug: string;
+  topic_title: string;
+  harness: string;
+  tier: TierId;
+  status: 'pending' | 'submitted';
+  duration_ms: number;
+  total_tokens: number;
+  artifact_size_bytes: number;
+  acceptance_passed: number;
+  acceptance_total: number;
+  tier_note: string;
+  summary: string;
+  report_url: string | null;
+  updated_at: string;
+}
+
+export interface ModelOverviewItem {
+  llm_model: string;
+  harnesses: string[];
+  total_runs: number;
+  ranked_runs: number;
+  tier_counts: TopicCard['tier_counts'];
+  avg_score: number;
+  avg_duration_ms: number;
+  avg_total_tokens: number;
+  acceptance_passed: number;
+  acceptance_total: number;
+  entries: ModelTaskEntry[];
+}
+
+export interface TierLogItem {
+  id: string;
+  instance_id: string;
+  instance_label: string;
+  from_tier: TierId;
+  to_tier: TierId;
+  from_rank: number;
+  to_rank: number;
+  reason: string;
+  operator_name: string;
+  created_at: string;
+}
+
 export interface CommentItem {
   id: string;
   topic_id: string;
@@ -334,6 +379,9 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ placements }),
     }),
+  listTopicTierLogs: (slug: string) =>
+    request<TierLogItem[]>(`/api/topics/${encodeURIComponent(slug)}/tier-logs`),
+  listModelsOverview: () => request<ModelOverviewItem[]>('/api/models'),
 
   getTrajectory: async (id: string): Promise<string> => {
     const res = await fetch(`/api/instances/${encodeURIComponent(id)}/trajectory`, {
@@ -424,8 +472,8 @@ export function buildAgentOneClickPrompt(
   submitToken?: string,
 ): string {
   const url = buildAgentInstanceUrl(instanceId, submitToken);
-  return `请使用 game-dev-eval-hub MCP 完成以下评测任务并上传全量结果：
-1. 调用 get_eval_task(instance_url_or_id="${url}") 获取《${topicTitle}》的完整提示词与验收标准；
-2. 独立完成实现与自检，记录真实耗时(duration_ms)、Token 消耗、完整轨迹(trajectory)、验收结果(acceptance_results)、完整源码(source_files / source_zip_base64)与可交互 HTML 报告(html_report)；
+  return `请使用 llm-eval-hub MCP 完成以下评测任务并上传全量结果：
+1. 调用 get_eval_task(instance_url_or_id="${url}") 获取《${topicTitle}》的评测目标与提示词；
+2. 由你根据任务目标自主制定客观可验证的验收清单（3-6 条），独立完成实现与逐项自检，并记录真实耗时(duration_ms)、Token 消耗、完整轨迹(trajectory)、验收清单及结果(acceptance_results)、完整源码(source_files / source_zip_base64)与可交互 HTML 报告(html_report)；
 3. 调用 submit_eval_result(instance_url_or_id="${url}", ...) 将结果回传到平台。`;
 }

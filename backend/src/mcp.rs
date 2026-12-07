@@ -356,7 +356,7 @@ impl EvalHubMcp {
             current_status: detail.item.status,
             submit_token_detected: url_token.is_some(),
             instance_page: format!("/instances/{}", detail.item.id),
-            upload_instructions: "完成任务后，请调用 submit_eval_result 并传入同一个 instance_url_or_id（保留 ?token=...），一并上传 duration_ms、input_tokens、output_tokens、trajectory、acceptance_results、source_files（或 source_zip_base64）以及 html_report（单文件可交互 HTML 报告或展示页）。".to_owned(),
+            upload_instructions: "请先根据本主题的评测目标与提示词，自主制定 3-6 条客观可验证的验收标准，独立完成实现并逐项自测。完成后调用 submit_eval_result 并传入同一个 instance_url_or_id（保留 ?token=...），一并上传 duration_ms、input_tokens、output_tokens、trajectory、由你制定并验证后的 acceptance_results、source_files（或 source_zip_base64）以及 html_report（单文件可交互 HTML 报告或展示页）。".to_owned(),
         }))
     }
 

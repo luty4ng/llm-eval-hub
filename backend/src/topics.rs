@@ -565,7 +565,7 @@ pub async fn create_topic(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("game_dev")
+        .unwrap_or("general")
         .to_owned();
     let tags = normalize_tags(req.tags);
     let criteria = normalize_criteria(req.acceptance_criteria);

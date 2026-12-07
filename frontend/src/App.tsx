@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type GuestPublic, type MeResp, type UserPublic } from './api';
 import { AuthModal } from './components/AuthModal';
 import { CreateTopicModal } from './components/CreateTopicModal';
@@ -7,8 +7,8 @@ import { Navbar } from './components/Navbar';
 import { AdminPage } from './pages/AdminPage';
 import { ExplorePage } from './pages/ExplorePage';
 import { InstancePage } from './pages/InstancePage';
+import { ModelViewPage } from './pages/ModelViewPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { TopicPage } from './pages/TopicPage';
 import {
   applyThemeConfig,
   loadThemeConfig,
@@ -19,6 +19,7 @@ import {
 type Route =
   | { page: 'explore' }
   | { page: 'topic'; slug: string }
+  | { page: 'models'; model: string | null }
   | { page: 'instance'; id: string }
   | { page: 'settings' }
   | { page: 'admin' };
@@ -34,6 +35,9 @@ function decodeSeg(seg: string): string {
 function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
+  const modelMatch = /^\/models\/([^/]+)\/?$/.exec(pathname);
+  if (modelMatch) return { page: 'models', model: decodeSeg(modelMatch[1]) };
+  if (/^\/models\/?$/.test(pathname)) return { page: 'models', model: null };
   const instMatch = /^\/(?:t\/[^/]+\/)?instances\/([^/]+)\/?$/.exec(pathname);
   if (instMatch) return { page: 'instance', id: decodeSeg(instMatch[1]) };
   const topicMatch = /^\/t\/([^/]+)\/?$/.exec(pathname);
@@ -52,7 +56,24 @@ export function App() {
   const [showCreateTopic, setShowCreateTopic] = useState(false);
   const [showMcpGuide, setShowMcpGuide] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     applyThemeConfig(themeConfig);
@@ -129,6 +150,7 @@ export function App() {
       <Navbar
         user={user}
         guest={guest}
+        activeView={route.page === 'models' ? 'models' : 'topics'}
         themeMode={themeConfig.mode}
         onToggleThemeMode={() =>
           updateThemeConfig({ mode: themeConfig.mode === 'dark' ? 'light' : 'dark' })
@@ -136,7 +158,9 @@ export function App() {
         searchQuery={searchQuery}
         onSearchChange={(q) => {
           setSearchQuery(q);
-          if (route.page !== 'explore') navigate('/');
+          if (route.page !== 'explore' && route.page !== 'topic' && route.page !== 'models') {
+            navigate('/');
+          }
         }}
         onNavigate={navigate}
         onOpenAuth={(m) => setAuthMode(m)}
@@ -144,6 +168,25 @@ export function App() {
         onOpenMcpGuide={() => setShowMcpGuide(true)}
         onLogout={handleLogout}
       />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-top-toast="true"
+          className="fixed left-1/2 top-[68px] z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-md border border-ok-border bg-surface px-4 py-2 text-xs font-semibold text-ok-ink shadow-xl"
+        >
+          <span>{toast}</span>
+          <button
+            type="button"
+            aria-label="关闭提示"
+            onClick={() => setToast(null)}
+            className="inline-flex h-5 w-5 items-center justify-center rounded text-ink-3 hover:text-ink"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {banner && (
         <div className="mx-auto w-full max-w-[1200px] px-4 pt-4 sm:px-6">
@@ -168,27 +211,41 @@ export function App() {
         </div>
       )}
 
-      {route.page === 'explore' && (
+      {(route.page === 'explore' || route.page === 'topic') && (
         <ExplorePage
+          selectedSlug={route.page === 'topic' ? route.slug : null}
           searchQuery={searchQuery}
           refreshKey={refreshKey}
-          onOpenTopic={(slug) => navigate(`/t/${slug}`)}
+          user={user}
+          guest={guest}
+          onSelectTopic={(slug) => {
+            const targetPath = `/t/${slug}`;
+            if (window.location.pathname !== targetPath) {
+              window.history.replaceState(null, '', targetPath);
+            }
+            setRoute({ page: 'topic', slug });
+          }}
           onOpenInstance={(id) => navigate(`/instances/${id}`)}
           onOpenCreateTopic={() => setShowCreateTopic(true)}
-          onOpenMcpGuide={() => setShowMcpGuide(true)}
+          onActorMayHaveChanged={refreshMe}
+          onToast={showToast}
         />
       )}
 
-      {route.page === 'topic' && (
-        <TopicPage
-          key={route.slug}
-          slug={route.slug}
-          user={user}
-          guest={guest}
+      {route.page === 'models' && (
+        <ModelViewPage
+          selectedModel={route.model}
+          searchQuery={searchQuery}
           refreshKey={refreshKey}
-          onNavigate={navigate}
-          onOpenMcpGuide={() => setShowMcpGuide(true)}
-          onActorMayHaveChanged={refreshMe}
+          onSelectModel={(modelName) => {
+            const targetPath = modelName ? `/models/${encodeURIComponent(modelName)}` : '/models';
+            if (window.location.pathname !== targetPath) {
+              window.history.replaceState(null, '', targetPath);
+            }
+            setRoute({ page: 'models', model: modelName });
+          }}
+          onOpenTopic={(slug) => navigate(`/t/${slug}`)}
+          onOpenInstance={(id) => navigate(`/instances/${id}`)}
         />
       )}
 

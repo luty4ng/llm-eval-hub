@@ -3,17 +3,16 @@ import {
   api,
   buildAgentInstanceUrl,
   buildAgentOneClickPrompt,
-  type AcceptanceCriterion,
   type GuestPublic,
   type InstanceDetail,
   type UserPublic,
 } from '../api';
 import { HARNESS_PRESETS, MODEL_PRESETS } from '../tiers';
+import { InfoTip } from './InfoTip';
 
 interface AddInstanceModalProps {
   topicSlug: string;
   topicTitle: string;
-  criteria: AcceptanceCriterion[];
   user: UserPublic | null;
   guest: GuestPublic | null;
   onClose: () => void;
@@ -24,7 +23,6 @@ interface AddInstanceModalProps {
 export function AddInstanceModal({
   topicSlug,
   topicTitle,
-  criteria,
   user,
   guest,
   onClose,
@@ -46,9 +44,6 @@ export function AddInstanceModal({
   const [reportFile, setReportFile] = useState<File | null>(null);
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [trajectoryFile, setTrajectoryFile] = useState<File | null>(null);
-  const [checks, setChecks] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(criteria.map((c) => [c.id, true])),
-  );
 
   const [created, setCreated] = useState<InstanceDetail | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -101,15 +96,6 @@ export function AddInstanceModal({
         if (outputTokens.trim()) fd.set('output_tokens', String(Math.max(0, parseInt(outputTokens, 10) || 0)));
         if (cachedTokens.trim()) fd.set('cached_tokens', String(Math.max(0, parseInt(cachedTokens, 10) || 0)));
         if (costUsd.trim()) fd.set('cost_usd', costUsd.trim());
-        if (criteria.length > 0) {
-          const acc = criteria.map((c) => ({
-            title: c.title,
-            passed: Boolean(checks[c.id]),
-            score: checks[c.id] ? c.weight : 0,
-            note: checks[c.id] ? '提交自检通过' : '未通过',
-          }));
-          fd.set('acceptance_results', JSON.stringify(acc));
-        }
         if (reportFile) fd.set('report_file', reportFile);
         if (sourceFile) fd.set('source_file', sourceFile);
         if (trajectoryFile) fd.set('trajectory_file', trajectoryFile);
@@ -157,14 +143,14 @@ export function AddInstanceModal({
         {created ? (
           <div>
             <div className="pr-12">
-              <span className="inline-block rounded border border-ok-border bg-ok-bg px-2 py-0.5 text-xs font-semibold text-ok-ink">
-                实例已建档
-              </span>
-              <h2 id="add-instance-title" className="mt-2 text-lg font-bold text-ink">
-                复制实例链接交给你的 Agent
-              </h2>
-              <p className="mt-1 text-xs text-ink-3">
-                {created.llm_model} @ {created.harness}。链接内置专属上传口令，游客也能免登录回传结果。
+              <div className="flex items-center gap-2">
+                <h2 id="add-instance-title" className="text-lg font-bold text-ink">
+                  复制链接交给 Agent
+                </h2>
+                <InfoTip text="链接内置专属上传口令，游客可免登录直接回传结果" align="left" />
+              </div>
+              <p className="mt-0.5 font-mono-num text-xs text-ink-3">
+                {created.llm_model} @ {created.harness}
               </p>
             </div>
 
@@ -232,14 +218,9 @@ export function AddInstanceModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit}>
-            <div className="pr-12">
-              <h2 id="add-instance-title" className="text-lg font-bold text-ink">
-                添加实测实例
-              </h2>
-              <p className="mt-1 text-xs text-ink-3">
-                支持任意 Harness 与大模型。推荐先生成 MCP 链接交由 Agent 自动跑题回传，或直接手动上传本地产物。
-              </p>
-            </div>
+            <h2 id="add-instance-title" className="pr-12 text-lg font-bold text-ink">
+              添加评测实例
+            </h2>
 
             <div className="mt-4 grid grid-cols-2 rounded-md border border-line bg-bg p-0.5">
               <button
@@ -478,37 +459,17 @@ export function AddInstanceModal({
                       />
                     </label>
                   </div>
-
-                  {criteria.length > 0 && (
-                    <div>
-                      <div className="mb-1.5 text-xs font-semibold text-ink">验收标准勾选</div>
-                      <div className="space-y-1.5">
-                        {criteria.map((c) => (
-                          <label
-                            key={c.id}
-                            className="flex min-h-9 items-center gap-2.5 rounded-md border border-line bg-bg px-3 py-1.5 text-xs text-ink"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={Boolean(checks[c.id])}
-                              onChange={(e) =>
-                                setChecks((prev) => ({ ...prev, [c.id]: e.target.checked }))
-                              }
-                              className="h-4 w-4 accent-[var(--accent)]"
-                            />
-                            <span className="flex-1">{c.title}</span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
               {!user && (
-                <div className="rounded-md border border-line bg-bg p-3">
-                  <label htmlFor="inst-guest-nick" className="mb-1 block text-xs font-semibold text-ink">
-                    游客署名（免登录即可添加，后续登录或注册自动归属）
+                <div>
+                  <label
+                    htmlFor="inst-guest-nick"
+                    className="mb-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-ink"
+                  >
+                    <span>游客昵称</span>
+                    <InfoTip text="免登录直接添加，后续登录后自动绑定" align="left" />
                   </label>
                   <input
                     id="inst-guest-nick"
@@ -516,8 +477,8 @@ export function AddInstanceModal({
                     maxLength={32}
                     value={guestNickname}
                     onChange={(e) => setGuestNickname(e.target.value)}
-                    placeholder="留空将自动分配游客编号"
-                    className="h-9 w-full rounded-md border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-3"
+                    placeholder="选填，留空自动分配"
+                    className="h-9 w-full rounded-md border border-line bg-subtle px-3 text-xs text-ink placeholder:text-ink-3"
                   />
                 </div>
               )}

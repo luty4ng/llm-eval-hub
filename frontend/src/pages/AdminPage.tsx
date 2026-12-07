@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type AdminUserRow, type UserPublic } from '../api';
+import { InfoTip } from '../components/InfoTip';
 import { Avatar } from '../components/Navbar';
 
 interface AdminPageProps {
@@ -46,10 +47,10 @@ export function AdminPage({ user, onNavigate }: AdminPageProps) {
         返回主题目录
       </button>
 
-      <h1 className="font-display text-2xl font-bold text-ink">管理员与裁判权限</h1>
-      <p className="mt-1.5 text-xs leading-5 text-ink-3">
-        拥有管理员权限的账号可在任意评测主题中拖拽调整「从夯到拉」排位、编辑裁判评级理由及管理用户角色。
-      </p>
+      <div className="flex items-center gap-2">
+        <h1 className="font-display text-2xl font-bold text-ink">管理员与裁判权限</h1>
+        <InfoTip text="管理员可在榜单直接拖拽调整「从夯到拉」排位、编辑评级理由及管理角色" align="left" />
+      </div>
 
       {error && (
         <p

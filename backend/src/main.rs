@@ -160,12 +160,18 @@ async fn main() -> Result<()> {
                 .patch(topics::update_topic)
                 .delete(topics::delete_topic),
         )
+        // Models Overview
+        .at("/api/models", get(instances::list_models_overview))
         // Instances & Tier List
         .at(
             "/api/topics/:slug/instances",
             get(instances::list_topic_instances).post(instances::create_instance),
         )
         .at("/api/topics/:slug/tiers", patch(instances::reorder_topic_tiers))
+        .at(
+            "/api/topics/:slug/tier-logs",
+            get(instances::list_topic_tier_logs),
+        )
         .at(
             "/api/instances/:id",
             get(instances::get_instance).delete(instances::delete_instance),

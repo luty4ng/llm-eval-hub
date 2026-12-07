@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type GuestPublic, type MeResp } from '../api';
+import { InfoTip } from './InfoTip';
 import { BrandSeal } from './Navbar';
 
 interface AuthModalProps {
@@ -86,16 +87,12 @@ export function AuthModal({ initialMode, guest, onClose, onSuccess }: AuthModalP
           ×
         </button>
 
-        <div className="mb-5 flex items-center gap-3 pr-12">
-          <BrandSeal className="size-8" />
-          <div>
-            <h2 id="auth-modal-title" className="text-base font-bold text-ink">
-              {mode === 'login' ? '登录实测账号' : '注册并绑定游客记录'}
-            </h2>
-            <p className="text-xs text-ink-3">
-              游客可直接建题、跑实例和点评，登录或注册后自动归档到个人名下。
-            </p>
-          </div>
+        <div className="mb-5 flex items-center gap-2.5 pr-12">
+          <BrandSeal className="size-7" />
+          <h2 id="auth-modal-title" className="text-base font-bold text-ink">
+            {mode === 'login' ? '登录账号' : '注册账号'}
+          </h2>
+          <InfoTip text="登录或注册后将自动绑定此前游客身份下创建的全部记录" align="left" />
         </div>
 
         {guest && guestTotal > 0 && (
@@ -198,8 +195,7 @@ export function AuthModal({ initialMode, guest, onClose, onSuccess }: AuthModalP
           </button>
         </form>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5 text-xs text-ink-3">
-          <span>需要管理员权限拖拽调整分级？</span>
+        <div className="mt-4 flex items-center justify-end border-t border-line pt-3 text-xs">
           <button
             type="button"
             onClick={fillDemoAdmin}

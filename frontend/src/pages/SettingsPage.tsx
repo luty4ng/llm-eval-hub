@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type McpTokenInfo, type UserPublic } from '../api';
+import { InfoTip } from '../components/InfoTip';
 import { Avatar } from '../components/Navbar';
 import {
   ACCENT_PRESETS,
@@ -127,28 +128,23 @@ export function SettingsPage({
       </button>
 
       <h1 className="font-display text-2xl font-bold text-ink">个人配置</h1>
-      <p className="mt-1 text-xs text-ink-3">
-        管理界面深浅模式、自定义强调主题色{user ? '，以及账号资料与 MCP Bearer 令牌' : ''}。
-      </p>
 
       {/* Appearance & Accent Settings (Available for both Guests and Logged-in Users) */}
       <section
         aria-labelledby="appearance-heading"
         className="mt-5 rounded-md border border-line bg-surface p-5"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+          <div className="flex items-center gap-2">
             <h2 id="appearance-heading" className="text-base font-bold text-ink">
-              界面外观与主题色
+              外观与主题色
             </h2>
-            <p className="mt-1 text-xs text-ink-3">
-              深色与浅色共享同一套低噪中性灰底色，仅「夯」档位、主按钮与选中态使用你指定的主题强调色，设置立即生效并保存在本地浏览器。
-            </p>
+            <InfoTip text="设置保存在本地浏览器，即时生效" align="left" />
           </div>
           <button
             type="button"
             onClick={() => onUpdateTheme(DEFAULT_THEME)}
-            className="min-h-9 shrink-0 rounded-md border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+            className="min-h-8 shrink-0 rounded-md border border-line bg-subtle px-3 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
           >
             恢复默认
           </button>
@@ -156,17 +152,12 @@ export function SettingsPage({
 
         {/* Light / Dark Mode Switch */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-xs font-semibold text-ink">明暗模式</div>
-            <div className="mt-0.5 text-xs text-ink-3">
-              也可随时通过页面顶部导航栏一键切换。
-            </div>
-          </div>
+          <div className="text-xs font-semibold text-ink">明暗模式</div>
           <div className="inline-flex rounded-md border border-line bg-subtle p-0.5">
             {(
               [
-                ['dark', '哑光深色'],
-                ['light', '极简浅色'],
+                ['dark', '深色'],
+                ['light', '浅色'],
               ] as const
             ).map(([modeId, label]) => {
               const active = themeConfig.mode === modeId;
@@ -176,7 +167,7 @@ export function SettingsPage({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateTheme({ mode: modeId })}
-                  className={`min-h-9 rounded px-4 text-xs font-semibold transition-colors ${
+                  className={`min-h-8 rounded px-4 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-accent text-accent-ink'
                       : 'text-ink-2 hover:text-ink'
@@ -190,9 +181,9 @@ export function SettingsPage({
         </div>
 
         {/* Accent Presets */}
-        <div className="mt-5">
-          <div className="mb-2.5 text-xs font-semibold text-ink">主题强调色预设</div>
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-4">
+          <div className="mb-2 text-xs font-semibold text-ink">主题色</div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {ACCENT_PRESETS.map((preset) => {
               const active = themeConfig.accent === preset.id;
               const palette = themeConfig.mode === 'dark' ? preset.dark : preset.light;
@@ -202,28 +193,20 @@ export function SettingsPage({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onUpdateTheme({ accent: preset.id })}
-                  className={`flex flex-col items-start rounded-md border p-3 text-left transition-colors ${
+                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2.5 text-left transition-colors ${
                     active
                       ? 'border-accent bg-accent-soft'
                       : 'border-line bg-bg hover:border-line-strong'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="h-4 w-4 rounded-sm border border-black/15"
-                        style={{ backgroundColor: palette.accent }}
-                      />
-                      <span className="text-xs font-semibold text-ink">{preset.name}</span>
-                    </span>
-                    {active && (
-                      <span className="font-mono-num text-[10px] font-bold text-accent-soft-ink">
-                        已选
-                      </span>
-                    )}
-                  </div>
-                  <span className="mt-1.5 text-[11px] leading-4 text-ink-3">{preset.desc}</span>
+                  <span className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-3.5 w-3.5 shrink-0 rounded-sm border border-black/15"
+                      style={{ backgroundColor: palette.accent }}
+                    />
+                    <span className="text-xs font-semibold text-ink">{preset.name}</span>
+                  </span>
                 </button>
               );
             })}
@@ -231,55 +214,54 @@ export function SettingsPage({
         </div>
 
         {/* Custom Hex Picker + Live Preview */}
-        <div className="mt-4 grid gap-4 rounded-md border border-line bg-bg p-3.5 sm:grid-cols-12 sm:items-center">
-          <div className="sm:col-span-7">
-            <label htmlFor="custom-accent-hex" className="block text-xs font-semibold text-ink">
-              自定义主题色（自动适配深浅色 WCAG 对比度）
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-bg p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label
+              htmlFor="custom-accent-hex"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink"
+            >
+              <span>自定义色</span>
+              <InfoTip text="自动适配深浅模式对比度" align="left" />
             </label>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input
-                type="color"
-                aria-label="选择自定义主题色"
-                value={normalizeHex(customHexDraft, themeConfig.customHex)}
-                onChange={(e) => applyCustomHex(e.target.value)}
-                className="h-9 w-11 rounded border border-line bg-surface p-0.5"
-              />
-              <input
-                id="custom-accent-hex"
-                type="text"
-                value={customHexDraft}
-                onChange={(e) => setCustomHexDraft(e.target.value)}
-                onBlur={() => {
-                  if (/^#?[0-9a-fA-F]{6}$/.test(customHexDraft.trim())) {
-                    applyCustomHex(customHexDraft);
-                  }
-                }}
-                placeholder="#D49B42"
-                className="h-9 w-28 rounded-md border border-line bg-surface px-2.5 font-mono-num text-xs text-ink"
-              />
-              <button
-                type="button"
-                onClick={() => applyCustomHex(customHexDraft)}
-                className="min-h-9 rounded-md border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-subtle"
-              >
-                应用自定义色
-              </button>
-            </div>
+            <input
+              type="color"
+              aria-label="选择自定义主题色"
+              value={normalizeHex(customHexDraft, themeConfig.customHex)}
+              onChange={(e) => applyCustomHex(e.target.value)}
+              className="h-8 w-10 rounded border border-line bg-surface p-0.5"
+            />
+            <input
+              id="custom-accent-hex"
+              type="text"
+              value={customHexDraft}
+              onChange={(e) => setCustomHexDraft(e.target.value)}
+              onBlur={() => {
+                if (/^#?[0-9a-fA-F]{6}$/.test(customHexDraft.trim())) {
+                  applyCustomHex(customHexDraft);
+                }
+              }}
+              placeholder="#D49B42"
+              className="h-8 w-24 rounded-md border border-line bg-surface px-2 font-mono-num text-xs text-ink"
+            />
+            <button
+              type="button"
+              onClick={() => applyCustomHex(customHexDraft)}
+              className="min-h-8 rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-subtle"
+            >
+              应用
+            </button>
           </div>
 
-          <div className="sm:col-span-5">
-            <div className="text-[11px] text-ink-3">实时生效预览</div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="rounded bg-accent px-2.5 py-1 text-xs font-semibold text-accent-ink">
-                主按钮
-              </span>
-              <span className="rounded bg-[var(--t1-bg)] px-2.5 py-1 text-xs font-bold text-[var(--t1-ink)]">
-                夯 · 断层领先
-              </span>
-              <span className="rounded bg-accent-soft px-2 py-1 font-mono-num text-[11px] font-semibold text-accent-soft-ink">
-                {activeTokens.accent}
-              </span>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded bg-accent px-2.5 py-1 text-xs font-semibold text-accent-ink">
+              主按钮
+            </span>
+            <span className="rounded bg-[var(--t1-bg)] px-2.5 py-1 text-xs font-bold text-[var(--t1-ink)]">
+              夯
+            </span>
+            <span className="rounded bg-accent-soft px-2 py-1 font-mono-num text-[11px] font-semibold text-accent-soft-ink">
+              {activeTokens.accent}
+            </span>
           </div>
         </div>
       </section>
@@ -359,14 +341,13 @@ export function SettingsPage({
           </form>
 
           <section className="rounded-md border border-line bg-surface p-5 lg:col-span-7">
-            <h2 className="text-base font-bold text-ink">个人 MCP Bearer 令牌</h2>
-            <p className="mt-1 text-xs leading-5 text-ink-2">
-              在 MCP 客户端请求头中配置{' '}
-              <code className="font-mono-num font-semibold text-ink">
-                Authorization: Bearer &lt;令牌&gt;
-              </code>
-              ，Agent 创建的实例将直接归属到当前账号名下（有效期 90 天）。
-            </p>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-ink">MCP Bearer 令牌</h2>
+              <InfoTip
+                text="请求头配置 Authorization: Bearer <令牌>，Agent 创建的实例将直接归属当前账号（有效期 90 天）"
+                align="left"
+              />
+            </div>
 
             <form onSubmit={createToken} className="mt-4 flex flex-wrap gap-2">
               <label htmlFor="token-name" className="sr-only">
@@ -442,17 +423,15 @@ export function SettingsPage({
           </section>
         </div>
       ) : (
-        <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line bg-surface p-5">
-          <div>
-            <h2 className="text-sm font-bold text-ink">账号资料与 MCP 个人令牌</h2>
-            <p className="mt-1 text-xs text-ink-3">
-              当前处于游客模式。登录后可自定义头像昵称、绑定游客期间创建的评测记录，并生成 90 天 MCP 令牌。
-            </p>
+        <section className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line bg-surface px-5 py-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-ink">账号资料与 MCP 令牌</h2>
+            <InfoTip text="登录后可自定义昵称、绑定游客记录并生成 90 天 MCP 令牌" align="left" />
           </div>
           <button
             type="button"
             onClick={() => onOpenAuth('login')}
-            className="min-h-10 rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
+            className="min-h-9 rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
           >
             登录 / 注册
           </button>

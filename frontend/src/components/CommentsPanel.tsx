@@ -186,7 +186,7 @@ export function CommentsPanel({
               }}
               className="h-9 max-w-full rounded-md border border-line bg-subtle px-2.5 text-xs font-medium text-ink focus:border-line-strong focus:outline-none"
             >
-              <option value="">主题综合评论区（不绑定具体实例）</option>
+              <option value="">主题综合评论区</option>
               {instances.map((inst) => (
                 <option key={inst.id} value={inst.id}>
                   [{getTierMeta(inst.tier).label}] {inst.llm_model} @ {inst.harness}
@@ -250,8 +250,8 @@ export function CommentsPanel({
             onChange={(e) => setBody(e.target.value)}
             placeholder={
               activeTarget
-                ? `针对「${activeTarget.llm_model} @ ${activeTarget.harness}」当前获评「${getTierMeta(activeTarget.tier).label}」写下你的理由...`
-                : '写下对本评测主题的对比观察或建议（游客免登录直接发言）'
+                ? `点评 ${activeTarget.llm_model} (${getTierMeta(activeTarget.tier).label})...`
+                : '发表评论...'
             }
             className="block w-full resize-y rounded-md border border-line bg-subtle px-3 py-2.5 text-sm leading-6 text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
           />
@@ -309,8 +309,8 @@ export function CommentsPanel({
             正在读取讨论记录...
           </p>
         ) : comments.length === 0 ? (
-          <p className="rounded-md border border-dashed border-line bg-bg py-8 text-center text-xs text-ink-3">
-            暂无评论。选择上方实例发表分级立场，或在综合区写下第一条实测反馈。
+          <p className="rounded-md border border-dashed border-line bg-bg py-6 text-center text-xs text-ink-3">
+            暂无评论
           </p>
         ) : (
           <ul className="divide-y divide-line">

@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import { InfoTip } from './InfoTip';
 
 interface McpGuideModalProps {
   onClose: () => void;
   onOpenSettings?: () => void;
 }
 
-type ClientTab = 'claude' | 'codex' | 'cursor' | 'antigravity';
+type ClientTab = 'generic' | 'codex' | 'antigravity' | 'pi' | 'dsh';
 
 export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
-  const [tab, setTab] = useState<ClientTab>('claude');
+  const [tab, setTab] = useState<ClientTab>('generic');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -34,23 +35,14 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
   }
 
   const snippets: Record<ClientTab, { label: string; title: string; code: string }> = {
-    claude: {
-      label: 'Claude Code',
-      title: '终端命令注册 Streamable HTTP MCP',
-      code: `claude mcp add --transport http llm-eval-hub ${directBackendUrl}`,
-    },
-    codex: {
-      label: 'Codex CLI',
-      title: '~/.codex/config.toml',
-      code: `[mcp_servers.llm-eval-hub]\nurl = "${directBackendUrl}"`,
-    },
-    cursor: {
-      label: 'Cursor',
-      title: '.cursor/mcp.json',
+    generic: {
+      label: '通用',
+      title: 'mcp.json (Streamable HTTP)',
       code: JSON.stringify(
         {
           mcpServers: {
             'llm-eval-hub': {
+              type: 'http',
               url: directBackendUrl,
             },
           },
@@ -58,6 +50,11 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         null,
         2,
       ),
+    },
+    codex: {
+      label: 'Codex',
+      title: '~/.codex/config.toml',
+      code: `[mcp_servers.llm-eval-hub]\nurl = "${directBackendUrl}"`,
     },
     antigravity: {
       label: 'Antigravity',
@@ -73,6 +70,33 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         null,
         2,
       ),
+    },
+    pi: {
+      label: 'Pi',
+      title: '~/.pi/agent/mcp.json',
+      code: JSON.stringify(
+        {
+          mcpServers: {
+            'llm-eval-hub': {
+              type: 'http',
+              url: directBackendUrl,
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    },
+    dsh: {
+      label: 'DSH',
+      title: 'cordis.patch.yml',
+      code: `- insert:
+  - id: mcp-llm-eval-hub
+    name: '@deepseek-ai/dsh-mcp-client'
+    config:
+      serverName: llm-eval-hub
+      transport: streamable-http
+      url: ${directBackendUrl}`,
     },
   };
 
@@ -93,31 +117,29 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         <button
           type="button"
           onClick={dismiss}
-          aria-label="关闭 MCP 指南"
+          aria-label="关闭 MCP 配置"
           className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-md border border-line bg-bg text-sm font-bold text-ink-2 hover:border-line-strong hover:text-ink"
         >
           ×
         </button>
 
-        <div className="pr-12">
+        <div className="flex items-center gap-2 pr-12">
           <h2 id="mcp-guide-title" className="text-lg font-bold text-ink">
-            MCP 接入与一键回传流程
+            MCP
           </h2>
-          <p className="mt-1 text-xs leading-5 text-ink-3">
-            配置完成后，复制任意实例链接贴进你的 Agent 对话框，Agent 即可拉取标准提示词并在完成后自动回传耗时、Token、轨迹、源码和 HTML 报告。
-          </p>
+          <InfoTip text="配置后将实例链接发给 Agent，即可自动拉题、制定验收并回传全量产物" align="left" />
         </div>
 
         {/* Endpoint Box */}
         <div className="mt-4 rounded-md border border-line bg-bg p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink-3">Streamable HTTP 服务地址</span>
+            <span className="text-xs font-medium text-ink-3">Streamable HTTP</span>
             <button
               type="button"
               onClick={() => copy('url', directBackendUrl)}
               className="min-h-8 rounded border border-line bg-surface px-2.5 text-xs font-semibold text-ink hover:border-line-strong hover:bg-subtle"
             >
-              {copiedKey === 'url' ? '已复制地址' : '复制地址'}
+              {copiedKey === 'url' ? '已复制' : '复制地址'}
             </button>
           </div>
           <code className="mt-1.5 block font-mono-num text-sm font-semibold text-ink">
@@ -125,13 +147,13 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
           </code>
           {sameOriginUrl !== directBackendUrl && (
             <div className="mt-1 text-[11px] text-ink-3">
-              前端同源代理地址：<code className="font-mono-num text-ink-2">{sameOriginUrl}</code>
+              代理地址：<code className="font-mono-num text-ink-2">{sameOriginUrl}</code>
             </div>
           )}
         </div>
 
         {/* Client Config Switcher */}
-        <div className="mt-5">
+        <div className="mt-4">
           <div className="flex flex-wrap gap-1 border-b border-line pb-2">
             {(Object.keys(snippets) as ClientTab[]).map((k) => (
               <button
@@ -158,7 +180,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
                 onClick={() => copy(tab, snippets[tab].code)}
                 className="min-h-8 rounded border border-line bg-surface px-2.5 text-xs font-semibold text-ink hover:border-line-strong hover:bg-subtle"
               >
-                {copiedKey === tab ? '已复制' : '复制片段'}
+                {copiedKey === tab ? '已复制' : '复制'}
               </button>
             </div>
             <pre className="overflow-x-auto rounded border border-line bg-surface p-3 font-mono-num text-xs leading-5 text-ink">
@@ -167,40 +189,8 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
           </div>
         </div>
 
-        {/* Tools Ledger */}
-        <div className="mt-5 rounded-md border border-line bg-bg p-4">
-          <div className="text-xs font-bold text-ink">平台已暴露的 6 个 MCP 工具</div>
-          <dl className="mt-2.5 grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
-            <div>
-              <dt className="font-mono-num font-bold text-accent-soft-ink">get_eval_task</dt>
-              <dd className="text-ink-3">解析实例链接，拉取提示词与验收清单</dd>
-            </div>
-            <div>
-              <dt className="font-mono-num font-bold text-accent-soft-ink">submit_eval_result</dt>
-              <dd className="text-ink-3">上传耗时、Token、轨迹、源码和 HTML 报告</dd>
-            </div>
-            <div>
-              <dt className="font-mono-num font-bold text-ink">list_topics</dt>
-              <dd className="text-ink-3">检索公开评测主题列表</dd>
-            </div>
-            <div>
-              <dt className="font-mono-num font-bold text-ink">get_topic</dt>
-              <dd className="text-ink-3">读取主题提示词与当前从夯到拉榜单</dd>
-            </div>
-            <div>
-              <dt className="font-mono-num font-bold text-ink">create_eval_instance</dt>
-              <dd className="text-ink-3">在 Agent 内直接新建评测实例</dd>
-            </div>
-            <div>
-              <dt className="font-mono-num font-bold text-ink">get_instance</dt>
-              <dd className="text-ink-3">读取指定实例的全量指标与源码目录</dd>
-            </div>
-          </dl>
-        </div>
-
         {onOpenSettings && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3.5 text-xs text-ink-3">
-            <span>游客使用带 ?token= 的实例链接无需令牌。若需长期绑定个人账号：</span>
+          <div className="mt-4 flex items-center justify-end border-t border-line pt-3 text-xs">
             <button
               type="button"
               onClick={() => {
