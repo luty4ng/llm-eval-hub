@@ -61,7 +61,9 @@ struct CommentRow {
     user_username: Option<String>,
     user_display_name: Option<String>,
     user_avatar_hue: Option<i64>,
+    user_avatar_file: Option<String>,
     user_is_admin: Option<bool>,
+    user_is_founder: Option<bool>,
     guest_nickname: Option<String>,
     guest_avatar_hue: Option<i64>,
 }
@@ -87,7 +89,8 @@ pub async fn list_comments(
                 i.harness AS instance_harness, i.llm_model AS instance_llm,
                 c.target_tier, c.stance, c.body, c.author_user_id, c.author_guest_id, c.created_at,
                 u.username AS user_username, u.display_name AS user_display_name,
-                u.avatar_hue AS user_avatar_hue, u.is_admin AS user_is_admin,
+                u.avatar_hue AS user_avatar_hue, u.avatar_file AS user_avatar_file,
+                u.is_admin AS user_is_admin, u.is_founder AS user_is_founder,
                 g.nickname AS guest_nickname, g.avatar_hue AS guest_avatar_hue
          FROM comments c
          LEFT JOIN eval_instances i ON i.id = c.instance_id
@@ -134,7 +137,9 @@ pub async fn list_comments(
                     r.user_username,
                     r.user_display_name,
                     r.user_avatar_hue,
+                    r.user_avatar_file,
                     r.user_is_admin,
+                    r.user_is_founder,
                     r.guest_nickname,
                     r.guest_avatar_hue,
                 ),
@@ -226,8 +231,10 @@ pub async fn create_comment(
             name: u.display_name.clone(),
             username: Some(u.username.clone()),
             avatar_hue: u.avatar_hue,
+            avatar_url: u.avatar_url.clone(),
             is_guest: false,
             is_admin: u.is_admin,
+            is_founder: u.is_founder,
         },
         crate::auth::Actor::Guest {
             nickname,
@@ -237,8 +244,10 @@ pub async fn create_comment(
             name: nickname.clone(),
             username: None,
             avatar_hue: *avatar_hue,
+            avatar_url: None,
             is_guest: true,
             is_admin: false,
+            is_founder: false,
         },
     };
 

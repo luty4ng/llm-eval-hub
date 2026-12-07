@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(data_dir.join("reports"))?;
     std::fs::create_dir_all(data_dir.join("sources"))?;
     std::fs::create_dir_all(data_dir.join("trajectories"))?;
+    std::fs::create_dir_all(data_dir.join("avatars"))?;
 
     let db_path = data_dir.join("eval_hub.db");
     let connect_opts = SqliteConnectOptions::new()
@@ -120,6 +121,9 @@ async fn main() -> Result<()> {
 
     if let Ok(admin_list) = env::var("ADMIN_USERNAMES") {
         auth::promote_env_admins(&db, &admin_list).await?;
+    }
+    if let Ok(founder_name) = env::var("FOUNDER_USERNAME") {
+        auth::promote_env_founder(&db, &founder_name).await?;
     }
 
     let state = AppState {
@@ -145,6 +149,11 @@ async fn main() -> Result<()> {
         .at("/api/auth/login", post(auth::login))
         .at("/api/auth/logout", post(auth::logout))
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
+        .at(
+            "/api/auth/me/avatar",
+            post(auth::upload_avatar).delete(auth::delete_avatar),
+        )
+        .at("/api/avatars/:file", get(auth::serve_avatar))
         .at("/api/auth/guest", patch(auth::update_guest))
         .at("/api/auth/claim-guest", post(auth::claim_guest))
         .at("/api/auth/mcp-tokens", get(mcp_tokens::list).post(mcp_tokens::create))

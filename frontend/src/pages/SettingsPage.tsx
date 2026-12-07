@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api, type McpTokenInfo, type UserPublic } from '../api';
 import { InfoTip } from '../components/InfoTip';
 import { Avatar } from '../components/Navbar';
@@ -33,6 +33,9 @@ export function SettingsPage({
   const [hue, setHue] = useState(user?.avatar_hue ?? 38);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarErr, setAvatarErr] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const [tokens, setTokens] = useState<McpTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
@@ -70,6 +73,44 @@ export function SettingsPage({
       setProfileMsg(err instanceof Error ? err.message : '保存失败');
     } finally {
       setSavingProfile(false);
+    }
+  }
+
+  async function handleAvatarChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setAvatarErr('头像图片不能超过 2 MB');
+      return;
+    }
+    setAvatarBusy(true);
+    setAvatarErr(null);
+    setProfileMsg(null);
+    try {
+      const res = await api.uploadAvatar(file);
+      if (res.user) onUserUpdated(res.user);
+      setProfileMsg('头像已更新');
+    } catch (err) {
+      setAvatarErr(err instanceof Error ? err.message : '上传头像失败');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    if (!user || !user.avatar_url) return;
+    setAvatarBusy(true);
+    setAvatarErr(null);
+    setProfileMsg(null);
+    try {
+      const res = await api.deleteAvatar();
+      if (res.user) onUserUpdated(res.user);
+      setProfileMsg('已恢复默认头像');
+    } catch (err) {
+      setAvatarErr(err instanceof Error ? err.message : '恢复默认头像失败');
+    } finally {
+      setAvatarBusy(false);
     }
   }
 
@@ -273,13 +314,67 @@ export function SettingsPage({
             onSubmit={saveProfile}
             className="space-y-4 rounded-md border border-line bg-surface p-5 lg:col-span-5"
           >
-            <div className="flex items-center gap-3 border-b border-line pb-4">
-              <Avatar name={displayName || user.username} hue={hue} size="lg" />
-              <div>
-                <div className="text-base font-bold text-ink">{displayName || user.username}</div>
-                <div className="font-mono-num text-xs text-ink-3">@{user.username}</div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+              <div className="flex items-center gap-3">
+                <Avatar
+                  name={displayName || user.username}
+                  hue={hue}
+                  src={user.avatar_url}
+                  size="lg"
+                />
+                <div>
+                  <div className="flex items-center gap-2 text-base font-bold text-ink">
+                    <span>{displayName || user.username}</span>
+                    {user.is_founder ? (
+                      <span className="rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink">
+                        创建者
+                      </span>
+                    ) : user.is_admin ? (
+                      <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-soft-ink">
+                        管理员
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="font-mono-num text-xs text-ink-3">@{user.username}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={handleAvatarChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="min-h-8 rounded-md border border-line bg-bg px-2.5 text-xs font-medium text-ink transition-colors hover:border-line-strong hover:bg-subtle disabled:opacity-50"
+                >
+                  {avatarBusy ? '上传中...' : '上传头像'}
+                </button>
+                {user.avatar_url && (
+                  <button
+                    type="button"
+                    disabled={avatarBusy}
+                    onClick={handleRemoveAvatar}
+                    className="min-h-8 rounded-md border border-line bg-bg px-2.5 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:text-ink disabled:opacity-50"
+                  >
+                    恢复默认
+                  </button>
+                )}
               </div>
             </div>
+            <p className="-mt-2 text-[11px] text-ink-3">
+              支持 PNG / JPG / WebP / GIF，最大 2 MB；未上传自定义头像时将使用下方头像色相。
+            </p>
+            {avatarErr && (
+              <p role="alert" className="text-xs font-medium text-err-ink">
+                {avatarErr}
+              </p>
+            )}
 
             <div>
               <label htmlFor="set-name" className="mb-1.5 block text-xs font-semibold text-ink">

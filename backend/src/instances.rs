@@ -219,7 +219,9 @@ struct InstanceRow {
     user_username: Option<String>,
     user_display_name: Option<String>,
     user_avatar_hue: Option<i64>,
+    user_avatar_file: Option<String>,
     user_is_admin: Option<bool>,
+    user_is_founder: Option<bool>,
     guest_nickname: Option<String>,
     guest_avatar_hue: Option<i64>,
 }
@@ -384,7 +386,9 @@ async fn hydrate_instance(
             row.user_username,
             row.user_display_name,
             row.user_avatar_hue,
+            row.user_avatar_file,
             row.user_is_admin,
+            row.user_is_founder,
             row.guest_nickname,
             row.guest_avatar_hue,
         ),
@@ -404,7 +408,8 @@ const INSTANCE_SELECT: &str = "
            i.report_bundle_id, i.report_entry_file, i.report_size_bytes,
            i.author_user_id, i.author_guest_id, i.created_at, i.updated_at,
            u.username AS user_username, u.display_name AS user_display_name,
-           u.avatar_hue AS user_avatar_hue, u.is_admin AS user_is_admin,
+           u.avatar_hue AS user_avatar_hue, u.avatar_file AS user_avatar_file,
+           u.is_admin AS user_is_admin, u.is_founder AS user_is_founder,
            g.nickname AS guest_nickname, g.avatar_hue AS guest_avatar_hue
     FROM eval_instances i
     JOIN eval_topics t ON t.id = i.topic_id
@@ -1048,11 +1053,50 @@ struct TierLogRow {
     created_at: String,
 }
 
+const MAX_TIER_LOGS_PER_TOPIC: i64 = 300;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListTierLogsQuery {
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TierLogsPageResp {
+    pub items: Vec<TierLogItem>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+    pub total_pages: i64,
+}
+
+async fn prune_topic_tier_logs<'e, E>(executor: E, topic_id: &str) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    sqlx::query(
+        "DELETE FROM tier_change_logs
+         WHERE topic_id = ?1
+           AND id NOT IN (
+               SELECT id FROM tier_change_logs
+               WHERE topic_id = ?1
+               ORDER BY created_at DESC, rowid DESC
+               LIMIT ?2
+           )",
+    )
+    .bind(topic_id)
+    .bind(MAX_TIER_LOGS_PER_TOPIC)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 #[handler]
 pub async fn list_topic_tier_logs(
     Data(state): Data<&AppState>,
     PathParam(slug): PathParam<String>,
-) -> AppResult<Json<Vec<TierLogItem>>> {
+    Query(query): Query<ListTierLogsQuery>,
+) -> AppResult<Json<TierLogsPageResp>> {
     let topic_id: String =
         sqlx::query_scalar("SELECT id FROM eval_topics WHERE slug = ?1 OR id = ?1")
             .bind(&slug)
@@ -1060,35 +1104,54 @@ pub async fn list_topic_tier_logs(
             .await?
             .ok_or_else(|| AppError::not_found("评测主题不存在"))?;
 
+    let page_size = query.page_size.unwrap_or(10).clamp(1, 50);
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tier_change_logs WHERE topic_id = ?1")
+            .bind(&topic_id)
+            .fetch_one(&state.db)
+            .await?;
+    let total_pages = ((total + page_size - 1) / page_size).max(1);
+    let page = query.page.unwrap_or(1).clamp(1, total_pages);
+    let offset = (page - 1) * page_size;
+
     let rows = sqlx::query_as::<_, TierLogRow>(
         "SELECT l.id, l.instance_id, l.instance_label, l.from_tier, l.to_tier,
                 l.from_rank, l.to_rank, l.reason, u.display_name AS operator_name, l.created_at
          FROM tier_change_logs l
          JOIN users u ON u.id = l.operator_user_id
          WHERE l.topic_id = ?1
-         ORDER BY l.created_at DESC
-         LIMIT 100",
+         ORDER BY l.created_at DESC, l.rowid DESC
+         LIMIT ?2 OFFSET ?3",
     )
     .bind(&topic_id)
+    .bind(page_size)
+    .bind(offset)
     .fetch_all(&state.db)
     .await?;
 
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| TierLogItem {
-                id: r.id,
-                instance_id: r.instance_id,
-                instance_label: r.instance_label,
-                from_tier: r.from_tier,
-                to_tier: r.to_tier,
-                from_rank: r.from_rank,
-                to_rank: r.to_rank,
-                reason: r.reason,
-                operator_name: r.operator_name,
-                created_at: r.created_at,
-            })
-            .collect(),
-    ))
+    let items = rows
+        .into_iter()
+        .map(|r| TierLogItem {
+            id: r.id,
+            instance_id: r.instance_id,
+            instance_label: r.instance_label,
+            from_tier: r.from_tier,
+            to_tier: r.to_tier,
+            from_rank: r.from_rank,
+            to_rank: r.to_rank,
+            reason: r.reason,
+            operator_name: r.operator_name,
+            created_at: r.created_at,
+        })
+        .collect();
+
+    Ok(Json(TierLogsPageResp {
+        items,
+        total,
+        page,
+        page_size,
+        total_pages,
+    }))
 }
 
 #[handler]
@@ -1174,6 +1237,7 @@ pub async fn update_instance_tier(
         .bind(&now)
         .execute(&state.db)
         .await?;
+        prune_topic_tier_logs(&state.db, &prev.topic_id).await?;
     }
 
     let actor = Actor::User(admin);
@@ -1316,6 +1380,7 @@ pub async fn reorder_topic_tiers(
         .await?;
     }
 
+    prune_topic_tier_logs(&mut *tx, &topic_id).await?;
     tx.commit().await?;
 
     let actor = Actor::User(admin);

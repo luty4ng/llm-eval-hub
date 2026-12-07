@@ -319,13 +319,22 @@ export function CommentsPanel({
               return (
                 <li key={c.id} className="py-4 first:pt-2 last:pb-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Avatar name={c.author.name} hue={c.author.avatar_hue} size="xs" />
+                    <Avatar
+                      name={c.author.name}
+                      hue={c.author.avatar_hue}
+                      src={c.author.avatar_url}
+                      size="xs"
+                    />
                     <span className="text-sm font-semibold text-ink">{c.author.name}</span>
-                    {c.author.is_admin && (
+                    {c.author.is_founder ? (
+                      <span className="rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink">
+                        创建者
+                      </span>
+                    ) : c.author.is_admin ? (
                       <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold text-accent-soft-ink">
                         管理员
                       </span>
-                    )}
+                    ) : null}
                     {c.author.is_guest && (
                       <span className="rounded bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-ink-3">
                         游客

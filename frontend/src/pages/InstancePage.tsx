@@ -398,7 +398,12 @@ export function InstancePage({
               </div>
 
               <div className="flex items-center gap-2.5 border-l border-line pl-4 text-xs text-ink-3">
-                <Avatar name={instance.author.name} hue={instance.author.avatar_hue} size="sm" />
+                <Avatar
+                  name={instance.author.name}
+                  hue={instance.author.avatar_hue}
+                  src={instance.author.avatar_url}
+                  size="sm"
+                />
                 <div>
                   <div className="font-semibold text-ink">
                     {instance.author.name}

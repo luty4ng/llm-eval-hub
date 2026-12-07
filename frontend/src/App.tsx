@@ -138,7 +138,7 @@ export function App() {
     } else if (res.user) {
       setBanner({
         kind: 'ok',
-        text: `已登录 ${res.user.display_name}${res.user.is_admin ? '（管理员拖拽调级权限已开启）' : ''}。`,
+        text: `已登录 ${res.user.display_name}${res.user.is_founder ? '（创建者权限已开启）' : res.user.is_admin ? '（管理员拖拽调级权限已开启）' : ''}。`,
       });
     }
   }

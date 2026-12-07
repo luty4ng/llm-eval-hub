@@ -45,8 +45,8 @@ pub async fn seed_if_empty(state: &AppState) -> anyhow::Result<()> {
     let dev_pw = hash_password(demo_raw).await?;
 
     sqlx::query(
-        "INSERT OR IGNORE INTO users (id, username, display_name, password_hash, bio, avatar_hue, is_admin, created_at)
-         VALUES (?1, 'admin', '首席裁判官', ?2, '负责维护各评测主题的「从夯到拉」官方分级榜单与复核仲裁。', 38, 1, ?3)",
+        "INSERT OR IGNORE INTO users (id, username, display_name, password_hash, bio, avatar_hue, is_admin, is_founder, created_at)
+         VALUES (?1, 'admin', '首席裁判官', ?2, '负责维护各评测主题的「从夯到拉」官方分级榜单与复核仲裁。', 38, 1, 1, ?3)",
     )
     .bind(&admin_id)
     .bind(&admin_pw)

@@ -27,4 +27,8 @@ impl AppState {
     pub fn trajectories_dir(&self) -> PathBuf {
         self.cfg.data_dir.join("trajectories")
     }
+
+    pub fn avatars_dir(&self) -> PathBuf {
+        self.cfg.data_dir.join("avatars")
+    }
 }

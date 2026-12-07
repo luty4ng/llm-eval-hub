@@ -10,7 +10,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    auth::{Actor, current_actor_opt, resolve_or_create_actor},
+    auth::{Actor, avatar_url_from_file, current_actor_opt, resolve_or_create_actor},
     error::{AppError, AppResult},
     state::AppState,
 };
@@ -34,8 +34,10 @@ pub struct AuthorBadge {
     pub name: String,
     pub username: Option<String>,
     pub avatar_hue: i64,
+    pub avatar_url: Option<String>,
     pub is_guest: bool,
     pub is_admin: bool,
+    pub is_founder: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -164,16 +166,21 @@ struct TopicRow {
     user_username: Option<String>,
     user_display_name: Option<String>,
     user_avatar_hue: Option<i64>,
+    user_avatar_file: Option<String>,
     user_is_admin: Option<bool>,
+    user_is_founder: Option<bool>,
     guest_nickname: Option<String>,
     guest_avatar_hue: Option<i64>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn make_author_badge(
     user_username: Option<String>,
     user_display_name: Option<String>,
     user_avatar_hue: Option<i64>,
+    user_avatar_file: Option<String>,
     user_is_admin: Option<bool>,
+    user_is_founder: Option<bool>,
     guest_nickname: Option<String>,
     guest_avatar_hue: Option<i64>,
 ) -> AuthorBadge {
@@ -182,24 +189,30 @@ pub fn make_author_badge(
             name: display_name,
             username: user_username,
             avatar_hue: user_avatar_hue.unwrap_or(265),
+            avatar_url: avatar_url_from_file(user_avatar_file.as_deref()),
             is_guest: false,
             is_admin: user_is_admin.unwrap_or(false),
+            is_founder: user_is_founder.unwrap_or(false),
         }
     } else if let Some(nick) = guest_nickname {
         AuthorBadge {
             name: nick,
             username: None,
             avatar_hue: guest_avatar_hue.unwrap_or(210),
+            avatar_url: None,
             is_guest: true,
             is_admin: false,
+            is_founder: false,
         }
     } else {
         AuthorBadge {
             name: "匿名评测员".to_owned(),
             username: None,
             avatar_hue: 220,
+            avatar_url: None,
             is_guest: true,
             is_admin: false,
+            is_founder: false,
         }
     }
 }
@@ -278,7 +291,8 @@ pub async fn query_topics(
         "SELECT t.id, t.slug, t.title, t.summary, t.prompt, t.acceptance_criteria, t.category, t.tags,
                 t.author_user_id, t.author_guest_id, t.created_at, t.updated_at,
                 u.username AS user_username, u.display_name AS user_display_name,
-                u.avatar_hue AS user_avatar_hue, u.is_admin AS user_is_admin,
+                u.avatar_hue AS user_avatar_hue, u.avatar_file AS user_avatar_file,
+                u.is_admin AS user_is_admin, u.is_founder AS user_is_founder,
                 g.nickname AS guest_nickname, g.avatar_hue AS guest_avatar_hue
          FROM eval_topics t
          LEFT JOIN users u ON u.id = t.author_user_id
@@ -407,7 +421,9 @@ pub async fn query_topics(
                 row.user_username,
                 row.user_display_name,
                 row.user_avatar_hue,
+                row.user_avatar_file,
                 row.user_is_admin,
+                row.user_is_founder,
                 row.guest_nickname,
                 row.guest_avatar_hue,
             ),
@@ -448,7 +464,8 @@ pub async fn fetch_topic_by_slug_or_id(
         "SELECT t.id, t.slug, t.title, t.summary, t.prompt, t.acceptance_criteria, t.category, t.tags,
                 t.author_user_id, t.author_guest_id, t.created_at, t.updated_at,
                 u.username AS user_username, u.display_name AS user_display_name,
-                u.avatar_hue AS user_avatar_hue, u.is_admin AS user_is_admin,
+                u.avatar_hue AS user_avatar_hue, u.avatar_file AS user_avatar_file,
+                u.is_admin AS user_is_admin, u.is_founder AS user_is_founder,
                 g.nickname AS guest_nickname, g.avatar_hue AS guest_avatar_hue
          FROM eval_topics t
          LEFT JOIN users u ON u.id = t.author_user_id
@@ -491,7 +508,9 @@ pub async fn fetch_topic_by_slug_or_id(
             row.user_username,
             row.user_display_name,
             row.user_avatar_hue,
+            row.user_avatar_file,
             row.user_is_admin,
+            row.user_is_founder,
             row.guest_nickname,
             row.guest_avatar_hue,
         ),

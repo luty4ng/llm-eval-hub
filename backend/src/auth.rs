@@ -4,10 +4,10 @@ use argon2::{
 };
 use chrono::{Duration, Utc};
 use poem::{
-    handler,
-    http::StatusCode,
+    Response, handler,
+    http::{StatusCode, header},
     web::{
-        Data, Json, Path,
+        Data, Json, Multipart, Path,
         cookie::{Cookie, CookieJar, SameSite},
     },
 };
@@ -26,6 +26,27 @@ const SESSION_COOKIE: &str = "geh_session";
 const GUEST_COOKIE: &str = "geh_guest";
 const SESSION_TTL_DAYS: i64 = 30;
 const GUEST_TTL_DAYS: i64 = 90;
+const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024;
+
+pub fn avatar_url_from_file(file: Option<&str>) -> Option<String> {
+    file.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("/api/avatars/{s}"))
+}
+
+fn detect_image_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 8 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("png", "image/png"))
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Some(("jpg", "image/jpeg"))
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(("webp", "image/webp"))
+    } else if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        Some(("gif", "image/gif"))
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct UserPublic {
@@ -34,7 +55,9 @@ pub struct UserPublic {
     pub display_name: String,
     pub bio: String,
     pub avatar_hue: i64,
+    pub avatar_url: Option<String>,
     pub is_admin: bool,
+    pub is_founder: bool,
     pub created_at: String,
 }
 
@@ -75,7 +98,7 @@ impl Actor {
 
     pub fn owns(&self, author_user_id: Option<&str>, author_guest_id: Option<&str>) -> bool {
         match self {
-            Actor::User(u) => u.is_admin || author_user_id == Some(u.id.as_str()),
+            Actor::User(u) => u.is_admin || u.is_founder || author_user_id == Some(u.id.as_str()),
             Actor::Guest { id, .. } => author_guest_id == Some(id.as_str()),
         }
     }
@@ -124,7 +147,9 @@ pub struct AdminUserRow {
     pub username: String,
     pub display_name: String,
     pub avatar_hue: i64,
+    pub avatar_url: Option<String>,
     pub is_admin: bool,
+    pub is_founder: bool,
     pub created_at: String,
     pub topic_count: i64,
     pub instance_count: i64,
@@ -243,7 +268,9 @@ pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Op
     let token_hash = hash_token(cookie.value_str());
     let now = Utc::now().to_rfc3339();
     let user = sqlx::query_as::<_, UserPublic>(
-        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue, u.is_admin, u.created_at
+        "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue,
+                CASE WHEN u.avatar_file IS NOT NULL AND u.avatar_file != '' THEN '/api/avatars/' || u.avatar_file ELSE NULL END AS avatar_url,
+                u.is_admin, u.is_founder, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?1 AND s.expires_at > ?2",
@@ -467,7 +494,7 @@ pub async fn require_user(state: &AppState, jar: &CookieJar) -> AppResult<UserPu
 
 pub async fn require_admin(state: &AppState, jar: &CookieJar) -> AppResult<UserPublic> {
     let user = require_user(state, jar).await?;
-    if !user.is_admin {
+    if !user.is_admin && !user.is_founder {
         return Err(AppError::forbidden("仅管理员可执行此操作"));
     }
     Ok(user)
@@ -480,6 +507,17 @@ pub async fn promote_env_admins(db: &SqlitePool, raw_list: &str) -> anyhow::Resu
         .filter(|s| !s.is_empty())
     {
         sqlx::query("UPDATE users SET is_admin = 1 WHERE username = ?1")
+            .bind(name)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn promote_env_founder(db: &SqlitePool, raw_name: &str) -> anyhow::Result<()> {
+    let name = raw_name.trim().to_ascii_lowercase();
+    if !name.is_empty() {
+        sqlx::query("UPDATE users SET is_admin = 1, is_founder = 1 WHERE username = ?1")
             .bind(name)
             .execute(db)
             .await?;
@@ -513,14 +551,15 @@ pub async fn register(
     let avatar_hue = (rand::random::<u16>() % 360) as i64;
     let created_at = Utc::now().to_rfc3339();
 
-    let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1")
+    let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_admin = 1 OR is_founder = 1")
         .fetch_one(&state.db)
         .await?;
     let is_admin = admin_count == 0;
+    let is_founder = admin_count == 0;
 
     sqlx::query(
-        "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin, is_founder, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .bind(&user_id)
     .bind(&username)
@@ -528,6 +567,7 @@ pub async fn register(
     .bind(&password_hash)
     .bind(avatar_hue)
     .bind(is_admin)
+    .bind(is_founder)
     .bind(&created_at)
     .execute(&state.db)
     .await
@@ -547,7 +587,9 @@ pub async fn register(
         display_name,
         bio: String::new(),
         avatar_hue,
+        avatar_url: None,
         is_admin,
+        is_founder,
         created_at,
     };
 
@@ -577,7 +619,9 @@ pub async fn login(
     }
 
     let row = sqlx::query_as::<_, LoginRow>(
-        "SELECT id, username, display_name, bio, avatar_hue, is_admin, created_at, password_hash
+        "SELECT id, username, display_name, bio, avatar_hue,
+                CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
+                is_admin, is_founder, created_at, password_hash
          FROM users WHERE username = ?1",
     )
     .bind(&username)
@@ -727,17 +771,163 @@ pub async fn claim_guest(Data(state): Data<&AppState>, jar: &CookieJar) -> AppRe
 }
 
 #[handler]
+pub async fn upload_avatar(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    mut multipart: Multipart,
+) -> AppResult<Json<MeResp>> {
+    let user = require_user(state, jar).await?;
+    let mut image_bytes: Option<Vec<u8>> = None;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::bad_request(format!("上传数据解析失败: {e}")))?
+    {
+        let is_avatar = field.name() == Some("avatar");
+        if is_avatar || image_bytes.is_none() {
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| AppError::bad_request(format!("读取头像文件失败: {e}")))?;
+            if bytes.is_empty() {
+                return Err(AppError::bad_request("头像文件不能为空"));
+            }
+            if bytes.len() > MAX_AVATAR_BYTES {
+                return Err(AppError::new(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "头像文件不能超过 2 MB",
+                ));
+            }
+            image_bytes = Some(bytes);
+            if is_avatar {
+                break;
+            }
+        }
+    }
+
+    let bytes = image_bytes.ok_or_else(|| AppError::bad_request("请选择要上传的头像图片"))?;
+    let (ext, _mime) = detect_image_format(&bytes)
+        .ok_or_else(|| AppError::bad_request("仅支持 PNG、JPG、WebP 或 GIF 格式图片"))?;
+
+    let prev_file: Option<String> =
+        sqlx::query_scalar("SELECT avatar_file FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+
+    let filename = format!("{}-{}.{}", user.id, random_hex(6), ext);
+    let dest = state.avatars_dir().join(&filename);
+    tokio::fs::create_dir_all(state.avatars_dir())
+        .await
+        .map_err(AppError::internal)?;
+    tokio::fs::write(&dest, &bytes)
+        .await
+        .map_err(AppError::internal)?;
+
+    sqlx::query("UPDATE users SET avatar_file = ?1 WHERE id = ?2")
+        .bind(&filename)
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+
+    if let Some(old) = prev_file.filter(|f| !f.is_empty() && f != &filename) {
+        let _ = tokio::fs::remove_file(state.avatars_dir().join(old)).await;
+    }
+
+    Ok(Json(MeResp {
+        user: Some(UserPublic {
+            avatar_url: avatar_url_from_file(Some(&filename)),
+            ..user
+        }),
+        guest: None,
+        claimed_count: 0,
+    }))
+}
+
+#[handler]
+pub async fn delete_avatar(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+) -> AppResult<Json<MeResp>> {
+    let user = require_user(state, jar).await?;
+    let prev_file: Option<String> =
+        sqlx::query_scalar("SELECT avatar_file FROM users WHERE id = ?1")
+            .bind(&user.id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+
+    sqlx::query("UPDATE users SET avatar_file = NULL WHERE id = ?1")
+        .bind(&user.id)
+        .execute(&state.db)
+        .await?;
+
+    if let Some(old) = prev_file.filter(|f| !f.is_empty()) {
+        let _ = tokio::fs::remove_file(state.avatars_dir().join(old)).await;
+    }
+
+    Ok(Json(MeResp {
+        user: Some(UserPublic {
+            avatar_url: None,
+            ..user
+        }),
+        guest: None,
+        claimed_count: 0,
+    }))
+}
+
+#[handler]
+pub async fn serve_avatar(
+    Data(state): Data<&AppState>,
+    Path(file): Path<String>,
+) -> AppResult<Response> {
+    if file.is_empty()
+        || file.len() > 120
+        || file.contains("..")
+        || !file
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    {
+        return Err(AppError::not_found("头像不存在"));
+    }
+
+    let content_type = match file.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => return Err(AppError::not_found("头像不存在")),
+    };
+
+    let path = state.avatars_dir().join(&file);
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|_| AppError::not_found("头像不存在"))?;
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(bytes))
+}
+
+#[handler]
 pub async fn list_admin_users(
     Data(state): Data<&AppState>,
     jar: &CookieJar,
 ) -> AppResult<Json<Vec<AdminUserRow>>> {
     let _admin = require_admin(state, jar).await?;
     let users = sqlx::query_as::<_, AdminUserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_hue, u.is_admin, u.created_at,
+        "SELECT u.id, u.username, u.display_name, u.avatar_hue,
+                CASE WHEN u.avatar_file IS NOT NULL AND u.avatar_file != '' THEN '/api/avatars/' || u.avatar_file ELSE NULL END AS avatar_url,
+                u.is_admin, u.is_founder, u.created_at,
                 (SELECT COUNT(*) FROM eval_topics t WHERE t.author_user_id = u.id) AS topic_count,
                 (SELECT COUNT(*) FROM eval_instances i WHERE i.author_user_id = u.id) AS instance_count
          FROM users u
-         ORDER BY u.is_admin DESC, u.created_at ASC",
+         ORDER BY u.is_founder DESC, u.is_admin DESC, u.created_at ASC",
     )
     .fetch_all(&state.db)
     .await?;
@@ -751,18 +941,39 @@ pub async fn update_user_role(
     Path(target_id): Path<String>,
     Json(req): Json<UpdateRoleReq>,
 ) -> AppResult<StatusCode> {
-    let admin = require_admin(state, jar).await?;
-    if admin.id == target_id && !req.is_admin {
-        return Err(AppError::bad_request("不能取消当前登录管理员自身的权限"));
+    let actor = require_admin(state, jar).await?;
+
+    #[derive(FromRow)]
+    struct TargetRoleRow {
+        is_founder: bool,
     }
-    let res = sqlx::query("UPDATE users SET is_admin = ?1 WHERE id = ?2")
+
+    let target = sqlx::query_as::<_, TargetRoleRow>(
+        "SELECT is_founder FROM users WHERE id = ?1",
+    )
+    .bind(&target_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::not_found("目标用户不存在"))?;
+
+    if !req.is_admin {
+        if !actor.is_founder {
+            return Err(AppError::forbidden("仅创建者可撤销管理员权限"));
+        }
+        if target.is_founder {
+            return Err(AppError::bad_request("不能撤销创建者的权限"));
+        }
+        if actor.id == target_id {
+            return Err(AppError::bad_request("不能取消当前登录账号自身的权限"));
+        }
+    }
+
+    sqlx::query("UPDATE users SET is_admin = ?1 WHERE id = ?2")
         .bind(req.is_admin)
         .bind(&target_id)
         .execute(&state.db)
         .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::not_found("目标用户不存在"));
-    }
+
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -783,5 +994,26 @@ mod tests {
         let hash = hash_password("evalhub123".into()).await.unwrap();
         assert!(verify_password("evalhub123".into(), hash.clone()).await.unwrap());
         assert!(!verify_password("wrong".into(), hash).await.unwrap());
+    }
+
+    #[test]
+    fn detects_allowed_avatar_formats() {
+        assert_eq!(
+            detect_image_format(b"\x89PNG\r\n\x1a\nxxxx"),
+            Some(("png", "image/png"))
+        );
+        assert_eq!(
+            detect_image_format(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(("jpg", "image/jpeg"))
+        );
+        assert_eq!(
+            detect_image_format(b"RIFF\x00\x00\x00\x00WEBP"),
+            Some(("webp", "image/webp"))
+        );
+        assert_eq!(
+            detect_image_format(b"GIF89a"),
+            Some(("gif", "image/gif"))
+        );
+        assert_eq!(detect_image_format(b"<svg></svg>"), None);
     }
 }

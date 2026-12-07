@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GuestPublic, UserPublic } from '../api';
 import type { ThemeMode } from '../theme';
 
@@ -35,12 +35,20 @@ export function BrandSeal({ className = 'size-9' }: { className?: string }) {
 export function Avatar({
   name,
   hue,
+  src,
   size = 'sm',
 }: {
   name: string;
   hue: number;
+  src?: string | null;
   size?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
   const sizeCls =
     size === 'xs'
       ? 'h-6 w-6 text-[11px]'
@@ -49,6 +57,18 @@ export function Avatar({
         : size === 'md'
           ? 'h-9 w-9 text-sm'
           : 'h-14 w-14 text-lg';
+
+  if (src && !imgFailed) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        onError={() => setImgFailed(true)}
+        className={`${sizeCls} shrink-0 rounded-md border border-line object-cover`}
+      />
+    );
+  }
+
   const letter = (Array.from(name.trim())[0] || '?').toUpperCase();
   const safeHue = ((hue % 360) + 360) % 360;
   return (
@@ -261,7 +281,7 @@ export function Navbar({
                 title={user.display_name}
                 className="flex h-9 w-9 list-none items-center justify-center rounded-md border border-line bg-surface transition-colors hover:border-line-strong [&::-webkit-details-marker]:hidden"
               >
-                <Avatar name={user.display_name} hue={user.avatar_hue} size="sm" />
+                <Avatar name={user.display_name} hue={user.avatar_hue} src={user.avatar_url} size="sm" />
               </summary>
               <div className="absolute right-0 top-full mt-1.5 w-40 rounded-md border border-line-strong bg-surface p-1 shadow-lg">
                 {user.is_admin && (

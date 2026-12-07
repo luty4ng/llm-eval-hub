@@ -4,7 +4,7 @@ import {
   formatRelativeTime,
   type GuestPublic,
   type InstanceItem,
-  type TierLogItem,
+  type TierLogsPageResp,
   type TopicDetail,
   type UserPublic,
 } from '../api';
@@ -40,7 +40,14 @@ export function TopicWorkspace({
 }: TopicWorkspaceProps) {
   const [topic, setTopic] = useState<TopicDetail | null>(null);
   const [instances, setInstances] = useState<InstanceItem[]>([]);
-  const [tierLogs, setTierLogs] = useState<TierLogItem[]>([]);
+  const [tierLogsPage, setTierLogsPage] = useState<TierLogsPageResp>({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 10,
+    total_pages: 1,
+  });
+  const [logsLoading, setLogsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tierFeedback, setTierFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
@@ -72,20 +79,33 @@ export function TopicWorkspace({
   const loadData = useCallback(async () => {
     setError(null);
     try {
-      const [t, list, logs] = await Promise.all([
+      const [t, list] = await Promise.all([
         api.getTopic(slug),
         api.listTopicInstances(slug),
-        api.listTopicTierLogs(slug).catch(() => [] as TierLogItem[]),
       ]);
       setTopic(t);
       setInstances(list);
-      setTierLogs(logs);
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载评测主题失败');
     } finally {
       setLoading(false);
     }
   }, [slug]);
+
+  const loadTierLogs = useCallback(
+    async (page: number) => {
+      setLogsLoading(true);
+      try {
+        const res = await api.listTopicTierLogs(slug, page, 10);
+        setTierLogsPage(res);
+      } catch {
+        // Keep previous state on transient network failure
+      } finally {
+        setLogsLoading(false);
+      }
+    },
+    [slug],
+  );
 
   useEffect(() => {
     setLoading(true);
@@ -100,9 +120,8 @@ export function TopicWorkspace({
         tier_note: tierNote,
       });
       const list = await api.listTopicInstances(slug);
-      const logs = await api.listTopicTierLogs(slug).catch(() => [] as TierLogItem[]);
       setInstances(list);
-      setTierLogs(logs);
+      if (showLogsModal) void loadTierLogs(1);
     } catch (err) {
       setTierFeedback({
         kind: 'error',
@@ -128,9 +147,8 @@ export function TopicWorkspace({
 
     try {
       const updated = await api.reorderTopicTiers(slug, placements);
-      const logs = await api.listTopicTierLogs(slug).catch(() => [] as TierLogItem[]);
       setInstances(updated);
-      setTierLogs(logs);
+      if (showLogsModal) void loadTierLogs(1);
       setTierFeedback({ kind: 'ok', text: summaryText });
     } catch (err) {
       setInstances(previous);
@@ -160,7 +178,7 @@ export function TopicWorkspace({
 
   function openLogsModal() {
     setShowLogsModal(true);
-    api.listTopicTierLogs(slug).then(setTierLogs).catch(() => {});
+    void loadTierLogs(1);
   }
 
   if (loading && (!topic || topic.slug !== slug)) {
@@ -199,7 +217,12 @@ export function TopicWorkspace({
               )}
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-              <Avatar name={topic.author.name} hue={topic.author.avatar_hue} size="xs" />
+              <Avatar
+                name={topic.author.name}
+                hue={topic.author.avatar_hue}
+                src={topic.author.avatar_url}
+                size="xs"
+              />
               <span className="font-medium text-ink-2">
                 {topic.author.name}
                 {topic.author.is_guest ? ' (游客)' : ''}
@@ -236,10 +259,10 @@ export function TopicWorkspace({
 
             <button
               type="button"
-              aria-label="日志"
-              title={tierLogs.length > 0 ? `日志 (${tierLogs.length})` : '日志'}
+              aria-label="排位日志"
+              title="排位日志"
               onClick={openLogsModal}
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-md border border-line bg-bg text-ink-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-ink"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line bg-bg text-ink-2 transition-colors hover:border-line-strong hover:bg-subtle hover:text-ink"
             >
               <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="h-4 w-4">
                 <circle cx="9" cy="9" r="6.3" stroke="currentColor" strokeWidth="1.4" />
@@ -251,11 +274,6 @@ export function TopicWorkspace({
                   strokeLinejoin="round"
                 />
               </svg>
-              {tierLogs.length > 0 && (
-                <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono-num text-[9px] font-bold leading-4 text-accent-ink">
-                  {tierLogs.length > 99 ? '99+' : tierLogs.length}
-                </span>
-              )}
             </button>
 
             <button
@@ -388,7 +406,9 @@ export function TopicWorkspace({
                 <h2 id="tier-logs-modal-title" className="text-base font-bold text-ink">
                   排位日志
                 </h2>
-                <span className="font-mono-num text-xs text-ink-3">{tierLogs.length} 条</span>
+                <span className="font-mono-num text-xs text-ink-3">
+                  共 {tierLogsPage.total} 条 · 最多保留 300 条
+                </span>
               </div>
               <button
                 type="button"
@@ -401,11 +421,13 @@ export function TopicWorkspace({
             </div>
 
             <div className="mt-3 overflow-y-auto">
-              {tierLogs.length === 0 ? (
+              {logsLoading && tierLogsPage.items.length === 0 ? (
+                <p className="py-10 text-center text-xs text-ink-3">加载中...</p>
+              ) : tierLogsPage.items.length === 0 ? (
                 <p className="py-10 text-center text-xs text-ink-3">暂无排位变动记录</p>
               ) : (
                 <ul className="divide-y divide-line">
-                  {tierLogs.map((log) => {
+                  {tierLogsPage.items.map((log) => {
                     const fromMeta = getTierMeta(log.from_tier);
                     const toMeta = getTierMeta(log.to_tier);
                     const sameTier = log.from_tier === log.to_tier;
@@ -475,6 +497,32 @@ export function TopicWorkspace({
                 </ul>
               )}
             </div>
+
+            {tierLogsPage.total > 0 && (
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs">
+                <span className="font-mono-num text-ink-3">
+                  第 {tierLogsPage.page} / {tierLogsPage.total_pages} 页（每页 {tierLogsPage.page_size} 条）
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={logsLoading || tierLogsPage.page <= 1}
+                    onClick={() => void loadTierLogs(tierLogsPage.page - 1)}
+                    className="min-h-8 rounded border border-line bg-bg px-3 font-medium text-ink transition-colors hover:border-line-strong hover:bg-subtle disabled:opacity-40"
+                  >
+                    上一页
+                  </button>
+                  <button
+                    type="button"
+                    disabled={logsLoading || tierLogsPage.page >= tierLogsPage.total_pages}
+                    onClick={() => void loadTierLogs(tierLogsPage.page + 1)}
+                    className="min-h-8 rounded border border-line bg-bg px-3 font-medium text-ink transition-colors hover:border-line-strong hover:bg-subtle disabled:opacity-40"
+                  >
+                    下一页
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

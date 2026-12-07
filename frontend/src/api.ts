@@ -6,7 +6,9 @@ export interface UserPublic {
   display_name: string;
   bio: string;
   avatar_hue: number;
+  avatar_url: string | null;
   is_admin: boolean;
+  is_founder: boolean;
   created_at: string;
 }
 
@@ -29,8 +31,10 @@ export interface AuthorBadge {
   name: string;
   username: string | null;
   avatar_hue: number;
+  avatar_url: string | null;
   is_guest: boolean;
   is_admin: boolean;
+  is_founder: boolean;
 }
 
 export interface AcceptanceCriterion {
@@ -222,12 +226,22 @@ export interface McpTokenInfo {
   created_at: string;
 }
 
+export interface TierLogsPageResp {
+  items: TierLogItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
 export interface AdminUserRow {
   id: string;
   username: string;
   display_name: string;
   avatar_hue: number;
+  avatar_url: string | null;
   is_admin: boolean;
+  is_founder: boolean;
   created_at: string;
   topic_count: number;
   instance_count: number;
@@ -279,6 +293,15 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
+  uploadAvatar: (file: File) => {
+    const form = new FormData();
+    form.append('avatar', file);
+    return request<MeResp>('/api/auth/me/avatar', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  deleteAvatar: () => request<MeResp>('/api/auth/me/avatar', { method: 'DELETE' }),
   updateGuest: (nickname: string) =>
     request<MeResp>('/api/auth/guest', {
       method: 'PATCH',
@@ -379,8 +402,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ placements }),
     }),
-  listTopicTierLogs: (slug: string) =>
-    request<TierLogItem[]>(`/api/topics/${encodeURIComponent(slug)}/tier-logs`),
+  listTopicTierLogs: (slug: string, page = 1, pageSize = 10) =>
+    request<TierLogsPageResp>(
+      `/api/topics/${encodeURIComponent(slug)}/tier-logs?page=${page}&page_size=${pageSize}`,
+    ),
   listModelsOverview: () => request<ModelOverviewItem[]>('/api/models'),
 
   getTrajectory: async (id: string): Promise<string> => {
