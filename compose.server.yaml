@@ -1,0 +1,54 @@
+name: llm-eval-hub
+
+services:
+  app:
+    image: ${LLM_EVAL_HUB_IMAGE:-llm-eval-hub:latest}
+    pull_policy: never
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [traefik-net]
+    ports:
+      - "127.0.0.1:48400:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      DATA_DIR: /data
+      FRONTEND_DIR: /app/dist
+      PUBLIC_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      MCP_ALLOWED_HOST: ${APP_DOMAIN:?Set APP_DOMAIN in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    cpus: 0.5
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik-net
+      traefik.http.routers.llm-eval-hub.rule: Host(`${APP_DOMAIN}`)
+      traefik.http.routers.llm-eval-hub.entrypoints: websecure
+      traefik.http.routers.llm-eval-hub.tls.certresolver: letsencrypt
+      traefik.http.services.llm-eval-hub.loadbalancer.server.port: "8080"
+
+networks:
+  traefik-net:
+    external: true

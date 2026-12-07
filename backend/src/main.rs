@@ -232,13 +232,31 @@ async fn main() -> Result<()> {
         })
         .data(state);
 
-    let addr = format!("127.0.0.1:{port}");
+    let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
+    let addr = format!("{host}:{port}");
     tracing::info!("game-dev-eval-hub listening on http://{addr}");
     Server::new(TcpListener::bind(&addr))
         .run_with_graceful_shutdown(
             app,
             async {
-                let _ = tokio::signal::ctrl_c().await;
+                let ctrl_c = async {
+                    let _ = tokio::signal::ctrl_c().await;
+                };
+                #[cfg(unix)]
+                let terminate = async {
+                    if let Ok(mut sig) =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    {
+                        sig.recv().await;
+                    }
+                };
+                #[cfg(not(unix))]
+                let terminate = std::future::pending::<()>();
+
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = terminate => {},
+                }
             },
             Some(Duration::from_secs(5)),
         )
