@@ -14,6 +14,7 @@ WORKDIR /app/backend
 
 COPY backend/Cargo.toml backend/Cargo.lock ./
 COPY backend/migrations ./migrations
+RUN sed -i 's/\r$//' migrations/*.sql
 COPY backend/src ./src
 
 RUN cargo build --release --locked

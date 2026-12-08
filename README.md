@@ -146,6 +146,7 @@ docker compose -f compose.server.yaml --env-file .env up -d
 | `create_topic` | 写入 | 创建新的评测主题（标题、Prompt、简介、分类、标签与验收标准） |
 | `create_eval_instance` | 写入 | 在指定主题下创建新的评测实例并返回提交令牌与 Agent 链接 |
 | `submit_eval_result` | 写入 | 回传耗时、Token、执行轨迹、验收清单、源码包与自包含 HTML 报告 |
+| `update_instance_tier` | 管理员写入 | 调整评测实例的「从夯到拉」档位、排序与裁判评语（需管理员/创建者 Bearer Token） |
 
 > [!NOTE]
 > 单次 MCP 请求体上限为 32 MB；上传的源码与多文件 HTML 报告 ZIP 均经过 Zip Slip 与符号链接安全校验。

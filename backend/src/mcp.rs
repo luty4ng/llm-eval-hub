@@ -20,9 +20,11 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    auth::fetch_user_by_id,
     instances::{
-        self, AcceptanceResultItem, SubmitInstancePayload, create_instance_internal,
-        fetch_instance_detail, fetch_topic_instances, parse_instance_reference,
+        self, AcceptanceResultItem, SubmitInstancePayload, UpdateTierReq,
+        create_instance_internal, fetch_instance_detail, fetch_topic_instances,
+        parse_instance_reference, update_instance_tier_internal,
     },
     mcp_tokens::bearer_owner,
     state::AppState,
@@ -250,6 +252,31 @@ struct SubmittedInstanceMcp {
     trajectory_steps: i64,
     source_file_count: i64,
     report_url: Option<String>,
+    instance_page: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct UpdateInstanceTierArgs {
+    /// Full instance URL or bare instance UUID.
+    instance_url_or_id: String,
+    /// Target tier: `hang` (夯), `dingji` (顶级), `renshangren` (人上人), `npc` (NPC), `lawanle` (拉完了), or `unranked` (待评级).
+    tier: String,
+    /// Optional 0-based ordering rank within the target tier (keeps current rank if omitted).
+    tier_rank: Option<i64>,
+    /// Optional referee note / justification for this placement (up to 400 chars).
+    tier_note: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+struct UpdatedInstanceTierMcp {
+    instance_id: String,
+    topic_slug: String,
+    title: String,
+    harness: String,
+    llm_model: String,
+    tier: String,
+    tier_rank: i64,
+    tier_note: String,
     instance_page: String,
 }
 
@@ -559,6 +586,58 @@ impl EvalHubMcp {
         }))
     }
 
+    #[tool(annotations(
+        read_only_hint = false,
+        destructive_hint = false,
+        idempotent_hint = true,
+        open_world_hint = false
+    ))]
+    /// Update an evaluation instance's "从夯到拉" tier placement, rank, and referee note (requires admin/founder Bearer token).
+    async fn update_instance_tier(
+        &self,
+        Parameters(args): Parameters<UpdateInstanceTierArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<UpdatedInstanceTierMcp>, String> {
+        let user_id = AuthUser::from_request(&parts).ok_or_else(|| {
+            "需要管理员 Bearer Token（请在个人配置生成令牌并配置 Authorization: Bearer <token>）"
+                .to_owned()
+        })?;
+        let user = fetch_user_by_id(&self.state, user_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "令牌对应用户不存在".to_owned())?;
+        if !user.is_admin && !user.is_founder {
+            return Err("仅管理员或创建者可调整评级".to_owned());
+        }
+
+        let (instance_id, _) =
+            parse_instance_reference(&args.instance_url_or_id).map_err(|e| e.to_string())?;
+        let detail = update_instance_tier_internal(
+            &self.state,
+            user,
+            &instance_id,
+            UpdateTierReq {
+                tier: args.tier,
+                tier_rank: args.tier_rank,
+                tier_note: args.tier_note,
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+        Ok(Json(UpdatedInstanceTierMcp {
+            instance_page: format!("/instances/{}", detail.item.id),
+            instance_id: detail.item.id,
+            topic_slug: detail.item.topic_slug,
+            title: detail.item.title,
+            harness: detail.item.harness,
+            llm_model: detail.item.llm_model,
+            tier: detail.item.tier,
+            tier_rank: detail.item.tier_rank,
+            tier_note: detail.item.tier_note,
+        }))
+    }
+
     #[tool(annotations(read_only_hint = true))]
     /// Inspect an evaluation instance's telemetry, tier placement, acceptance checklist, and source file list.
     async fn get_instance(
@@ -600,7 +679,7 @@ impl EvalHubMcp {
 #[tool_handler(
     router = self.tool_router,
     name = "game-dev-eval-hub",
-    instructions = "LLM Evaluation Tier-List Hub MCP server. Given an instance URL copied from the platform, call get_eval_task to pull the prompt & acceptance criteria, execute the task in your workspace, and call submit_eval_result with the same URL to upload duration, token usage, full trajectory, complete source files, acceptance results, and an HTML report."
+    instructions = "LLM Evaluation Tier-List Hub MCP server. Supports creating topics (create_topic), creating instances (create_eval_instance), fetching tasks from copied instance URLs (get_eval_task), submitting full evaluation artifacts (submit_eval_result), inspecting topics/instances (list_topics, get_topic, get_instance), and updating tier placements as an authenticated admin/founder (update_instance_tier)."
 )]
 impl ServerHandler for EvalHubMcp {}
 
@@ -707,9 +786,159 @@ mod tests {
                 "get_instance",
                 "get_topic",
                 "list_topics",
-                "submit_eval_result"
+                "submit_eval_result",
+                "update_instance_tier"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn mcp_update_instance_tier_requires_admin_and_logs_change() {
+        use crate::auth::hash_token;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let expires = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+        let admin_id = "u-admin";
+        let member_id = "u-member";
+        let admin_tok = format!("geh_{}", "a".repeat(64));
+        let member_tok = format!("geh_{}", "b".repeat(64));
+
+        sqlx::query(
+            "INSERT INTO users (id, username, display_name, password_hash, avatar_hue, is_admin, is_founder, created_at)
+             VALUES (?1, 'founder', 'Founder', 'h', 200, 1, 1, ?2),
+                    (?3, 'member', 'Member', 'h', 120, 0, 0, ?2)",
+        )
+        .bind(admin_id)
+        .bind(&now)
+        .bind(member_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO mcp_tokens (id, user_id, name, token_hash, expires_at, created_at)
+             VALUES ('t1', ?1, 'a', ?2, ?3, ?4),
+                    ('t2', ?5, 'm', ?6, ?3, ?4)",
+        )
+        .bind(admin_id)
+        .bind(hash_token(&admin_tok))
+        .bind(&expires)
+        .bind(&now)
+        .bind(member_id)
+        .bind(hash_token(&member_tok))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let state = AppState {
+            db: pool.clone(),
+            cfg: Arc::new(AppConfig {
+                data_dir: dir.path().to_path_buf(),
+                frontend_dir: dir.path().join("frontend"),
+                cookie_secure: false,
+                public_base_url: "https://eval.example.com".to_owned(),
+            }),
+        };
+
+        let slug = topics::create_topic_internal(
+            &state,
+            Some(admin_id),
+            None,
+            CreateTopicReq {
+                title: "Tier Test".into(),
+                slug: Some("tier-test".into()),
+                summary: None,
+                prompt: "Prompt".into(),
+                category: None,
+                tags: None,
+                acceptance_criteria: None,
+                guest_nickname: None,
+            },
+        )
+        .await
+        .unwrap();
+        let topic = topics::fetch_topic_by_slug_or_id(&state, &slug, None)
+            .await
+            .unwrap();
+        let (inst_id, _) = create_instance_internal(
+            &state,
+            &topic.id,
+            Some(admin_id),
+            None,
+            "Codex",
+            "Model-X",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let ep = endpoint(state, None);
+        let call_tier = |bearer: Option<&str>| {
+            let mut b = Request::builder()
+                .uri("/mcp".parse().unwrap())
+                .method(Method::POST)
+                .header("host", "127.0.0.1:8080")
+                .header("accept", "application/json, text/event-stream")
+                .header("content-type", "application/json")
+                .header("mcp-protocol-version", "2025-11-25");
+            if let Some(tok) = bearer {
+                b = b.header("authorization", format!("Bearer {tok}"));
+            }
+            b.body(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "update_instance_tier",
+                        "arguments": {
+                            "instance_url_or_id": inst_id,
+                            "tier": "hang",
+                            "tier_rank": 1,
+                            "tier_note": "Solid result"
+                        }
+                    }
+                })
+                .to_string(),
+            )
+        };
+
+        // 1. Unauthenticated fails
+        let r1 = ep.call(call_tier(None)).await.unwrap();
+        let b1: Value = r1.into_body().into_json().await.unwrap();
+        assert!(
+            b1["error"].is_object() || b1["result"]["isError"] == Value::Bool(true),
+            "expected unauthenticated error, got: {b1}"
+        );
+
+        // 2. Non-admin fails
+        let r2 = ep.call(call_tier(Some(&member_tok))).await.unwrap();
+        let b2: Value = r2.into_body().into_json().await.unwrap();
+        assert!(
+            b2["error"].is_object() || b2["result"]["isError"] == Value::Bool(true),
+            "expected non-admin error, got: {b2}"
+        );
+
+        // 3. Admin succeeds & writes tier_change_logs
+        let r3 = ep.call(call_tier(Some(&admin_tok))).await.unwrap();
+        let b3: Value = r3.into_body().into_json().await.unwrap();
+        assert_eq!(b3["result"]["isError"], Value::Bool(false), "got: {b3}");
+        assert_eq!(b3["result"]["structuredContent"]["tier"], "hang");
+        assert_eq!(b3["result"]["structuredContent"]["tier_note"], "Solid result");
+
+        let log_cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tier_change_logs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(log_cnt, 1);
     }
 
     #[tokio::test]

@@ -261,6 +261,20 @@ fn clear_cookie(state: &AppState, jar: &CookieJar, name: &str) {
     jar.add(cookie);
 }
 
+pub async fn fetch_user_by_id(state: &AppState, user_id: &str) -> AppResult<Option<UserPublic>> {
+    let user = sqlx::query_as::<_, UserPublic>(
+        "SELECT id, username, display_name, bio, avatar_hue,
+                CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
+                is_admin, is_founder, created_at
+         FROM users
+         WHERE id = ?1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(user)
+}
+
 pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Option<UserPublic>> {
     let Some(cookie) = jar.get(SESSION_COOKIE) else {
         return Ok(None);

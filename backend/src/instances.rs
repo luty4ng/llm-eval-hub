@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        Actor, current_actor_opt, hash_token, random_hex, require_admin, resolve_or_create_actor,
+        Actor, UserPublic, current_actor_opt, hash_token, random_hex, require_admin,
+        resolve_or_create_actor,
     },
     error::{AppError, AppResult},
     mcp_tokens::bearer_owner,
@@ -1154,14 +1155,12 @@ pub async fn list_topic_tier_logs(
     }))
 }
 
-#[handler]
-pub async fn update_instance_tier(
-    Data(state): Data<&AppState>,
-    jar: &CookieJar,
-    PathParam(id): PathParam<String>,
-    Json(req): Json<UpdateTierReq>,
-) -> AppResult<Json<InstanceDetail>> {
-    let admin = require_admin(state, jar).await?;
+pub async fn update_instance_tier_internal(
+    state: &AppState,
+    admin: UserPublic,
+    id: &str,
+    req: UpdateTierReq,
+) -> AppResult<InstanceDetail> {
     let tier = validate_tier(&req.tier)?;
     let tier_note = req
         .tier_note
@@ -1174,7 +1173,7 @@ pub async fn update_instance_tier(
         "SELECT id, topic_id, llm_model, harness, tier, tier_rank, tier_note
          FROM eval_instances WHERE id = ?1",
     )
-    .bind(&id)
+    .bind(id)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("评测实例不存在"))?;
@@ -1193,7 +1192,7 @@ pub async fn update_instance_tier(
         .bind(note)
         .bind(&admin.id)
         .bind(&now)
-        .bind(&id)
+        .bind(id)
         .execute(&state.db)
         .await?;
     } else {
@@ -1206,7 +1205,7 @@ pub async fn update_instance_tier(
         .bind(rank)
         .bind(&admin.id)
         .bind(&now)
-        .bind(&id)
+        .bind(id)
         .execute(&state.db)
         .await?;
     }
@@ -1241,7 +1240,18 @@ pub async fn update_instance_tier(
     }
 
     let actor = Actor::User(admin);
-    let detail = fetch_instance_detail(state, &id, Some(&actor)).await?;
+    fetch_instance_detail(state, id, Some(&actor)).await
+}
+
+#[handler]
+pub async fn update_instance_tier(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam(id): PathParam<String>,
+    Json(req): Json<UpdateTierReq>,
+) -> AppResult<Json<InstanceDetail>> {
+    let admin = require_admin(state, jar).await?;
+    let detail = update_instance_tier_internal(state, admin, &id, req).await?;
     Ok(Json(detail))
 }
 
