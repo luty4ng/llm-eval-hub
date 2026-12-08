@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type GuestPublic, type MeResp, type UserPublic } from './api';
+import {
+  api,
+  type GuestPublic,
+  type MeResp,
+  type PublicAuthConfig,
+  type UserPublic,
+} from './api';
 import { AuthModal } from './components/AuthModal';
 import { CreateTopicModal } from './components/CreateTopicModal';
 import { McpGuideModal } from './components/McpGuideModal';
@@ -45,12 +51,19 @@ function parseRoute(pathname: string): Route {
   return { page: 'explore' };
 }
 
+const DEFAULT_AUTH_CONFIG: PublicAuthConfig = {
+  github_enabled: false,
+  github_allow_registration: true,
+  github_allowed_org: '',
+};
+
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
   const [themeConfig, setThemeConfig] = useState<ThemeConfig>(() => loadThemeConfig());
   const [user, setUser] = useState<UserPublic | null>(null);
   const [guest, setGuest] = useState<GuestPublic | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [authConfig, setAuthConfig] = useState<PublicAuthConfig>(DEFAULT_AUTH_CONFIG);
   const [searchQuery, setSearchQuery] = useState('');
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [showCreateTopic, setShowCreateTopic] = useState(false);
@@ -104,9 +117,30 @@ export function App() {
       .finally(() => setAuthLoading(false));
   }, []);
 
+  const refreshAuthConfig = useCallback(() => {
+    api
+      .authConfig()
+      .then(setAuthConfig)
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     refreshMe();
-  }, [refreshMe]);
+    refreshAuthConfig();
+  }, [refreshMe, refreshAuthConfig]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get('auth_error');
+    const ok = params.get('auth_ok');
+    if (err || ok) {
+      setBanner(err ? { kind: 'error', text: err } : { kind: 'ok', text: ok! });
+      params.delete('auth_error');
+      params.delete('auth_ok');
+      const rest = params.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+    }
+  }, []);
 
   useEffect(() => {
     const onPop = () => setRoute(parseRoute(window.location.pathname));
@@ -265,6 +299,7 @@ export function App() {
       {route.page === 'settings' && (
         <SettingsPage
           user={user}
+          authConfig={authConfig}
           themeConfig={themeConfig}
           onUpdateTheme={updateThemeConfig}
           onNavigate={navigate}
@@ -297,7 +332,11 @@ export function App() {
       {route.page === 'admin' &&
         user &&
         (user.is_admin ? (
-          <AdminPage user={user} onNavigate={navigate} />
+          <AdminPage
+            user={user}
+            onNavigate={navigate}
+            onSettingsSaved={refreshAuthConfig}
+          />
         ) : (
           <main className="mx-auto max-w-2xl px-4 py-16 text-center text-sm font-semibold text-err-ink">
             仅管理员账号可访问此页面。
@@ -314,6 +353,7 @@ export function App() {
       {authMode && (
         <AuthModal
           initialMode={authMode}
+          authConfig={authConfig}
           guest={guest}
           onClose={() => setAuthMode(null)}
           onSuccess={handleAuthSuccess}

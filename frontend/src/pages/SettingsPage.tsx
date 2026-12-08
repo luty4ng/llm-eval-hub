@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, type McpTokenInfo, type UserPublic } from '../api';
+import { api, type McpTokenInfo, type PublicAuthConfig, type UserPublic } from '../api';
+import { GitHubIcon } from '../components/AuthModal';
 import { InfoTip } from '../components/InfoTip';
 import { Avatar } from '../components/Navbar';
 import {
@@ -12,6 +13,7 @@ import {
 
 interface SettingsPageProps {
   user: UserPublic | null;
+  authConfig: PublicAuthConfig;
   themeConfig: ThemeConfig;
   onUpdateTheme: (patch: Partial<ThemeConfig>) => void;
   onNavigate: (path: string) => void;
@@ -21,6 +23,7 @@ interface SettingsPageProps {
 
 export function SettingsPage({
   user,
+  authConfig,
   themeConfig,
   onUpdateTheme,
   onNavigate,
@@ -36,6 +39,10 @@ export function SettingsPage({
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarErr, setAvatarErr] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  const [githubPassword, setGithubPassword] = useState('');
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubMsg, setGithubMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const [tokens, setTokens] = useState<McpTokenInfo[]>([]);
   const [tokenName, setTokenName] = useState('');
@@ -111,6 +118,32 @@ export function SettingsPage({
       setAvatarErr(err instanceof Error ? err.message : '恢复默认头像失败');
     } finally {
       setAvatarBusy(false);
+    }
+  }
+
+  async function handleGithubBinding(e: FormEvent) {
+    e.preventDefault();
+    if (!user || githubBusy) return;
+    setGithubBusy(true);
+    setGithubMsg(null);
+    try {
+      if (user.github_login) {
+        const updated = await api.unlinkGithub(githubPassword);
+        onUserUpdated(updated);
+        setGithubPassword('');
+        setGithubMsg({ kind: 'ok', text: '已解绑 GitHub 账号' });
+      } else {
+        const { url } = await api.linkGithub(githubPassword);
+        window.location.assign(url);
+        return;
+      }
+    } catch (err) {
+      setGithubMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '操作失败',
+      });
+    } finally {
+      setGithubBusy(false);
     }
   }
 
@@ -435,7 +468,72 @@ export function SettingsPage({
             </button>
           </form>
 
-          <section className="rounded-md border border-line bg-surface p-5 lg:col-span-7">
+          <div className="space-y-6 lg:col-span-7">
+            {(authConfig.github_enabled || user.github_login) && (
+              <section className="rounded-md border border-line bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-ink">
+                    <GitHubIcon className="h-4 w-4 text-ink-2" />
+                    <span>GitHub 账号绑定</span>
+                  </h2>
+                  {user.github_login ? (
+                    <a
+                      href={`https://github.com/${encodeURIComponent(user.github_login)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded border border-ok-border bg-ok-bg px-2 py-0.5 font-mono-num text-xs font-semibold text-ok-ink hover:underline"
+                    >
+                      已绑定 @{user.github_login}
+                    </a>
+                  ) : (
+                    <span className="text-xs text-ink-3">未绑定</span>
+                  )}
+                </div>
+
+                <form onSubmit={handleGithubBinding} className="mt-3 flex flex-wrap gap-2">
+                  <label htmlFor="gh-confirm-pw" className="sr-only">
+                    当前站内密码
+                  </label>
+                  <input
+                    id="gh-confirm-pw"
+                    type="password"
+                    required
+                    value={githubPassword}
+                    onChange={(e) => setGithubPassword(e.target.value)}
+                    placeholder="输入当前站内密码以确认"
+                    className="h-9 min-w-[200px] flex-1 rounded-md border border-line bg-subtle px-3 text-xs text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={githubBusy || !githubPassword}
+                    className={`min-h-9 rounded-md border px-3.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                      user.github_login
+                        ? 'border-err-border bg-err-bg text-err-ink hover:opacity-90'
+                        : 'border-line-strong bg-bg text-ink hover:bg-subtle'
+                    }`}
+                  >
+                    {githubBusy
+                      ? '处理中...'
+                      : user.github_login
+                        ? '解除绑定'
+                        : '绑定 GitHub'}
+                  </button>
+                </form>
+
+                {githubMsg && (
+                  <p
+                    role={githubMsg.kind === 'error' ? 'alert' : 'status'}
+                    className={`mt-2 text-xs font-medium ${
+                      githubMsg.kind === 'error' ? 'text-err-ink' : 'text-ok-ink'
+                    }`}
+                  >
+                    {githubMsg.text}
+                  </p>
+                )}
+              </section>
+            )}
+
+            <section className="rounded-md border border-line bg-surface p-5">
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold text-ink">MCP Bearer 令牌</h2>
               <InfoTip
@@ -515,7 +613,8 @@ export function SettingsPage({
                 </ul>
               )}
             </div>
-          </section>
+            </section>
+          </div>
         </div>
       ) : (
         <section className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-md border border-line bg-surface px-5 py-4">

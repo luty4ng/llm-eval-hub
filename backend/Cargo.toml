@@ -13,6 +13,7 @@ hex = "0.4"
 mime_guess = "2"
 poem = { version = "3.1", features = ["cookie", "multipart", "tower-compat"] }
 rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "http2"] }
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

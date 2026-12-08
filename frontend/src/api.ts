@@ -9,7 +9,26 @@ export interface UserPublic {
   avatar_url: string | null;
   is_admin: boolean;
   is_founder: boolean;
+  github_login: string | null;
   created_at: string;
+}
+
+export interface PublicAuthConfig {
+  github_enabled: boolean;
+  github_allow_registration: boolean;
+  github_allowed_org: string;
+}
+
+export interface AdminSettings {
+  github_oauth_enabled: boolean;
+  github_allow_registration: boolean;
+  github_client_id: string;
+  has_github_client_secret: boolean;
+  github_client_secret_hint: string;
+  github_callback_url: string;
+  github_allowed_org: string;
+  suggested_callback_url: string;
+  updated_at: string;
 }
 
 export interface GuestPublic {
@@ -242,6 +261,7 @@ export interface AdminUserRow {
   avatar_url: string | null;
   is_admin: boolean;
   is_founder: boolean;
+  github_login: string | null;
   created_at: string;
   topic_count: number;
   instance_count: number;
@@ -273,6 +293,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  authConfig: () => request<PublicAuthConfig>('/api/auth/config'),
   me: () => request<MeResp>('/api/auth/me'),
   register: (body: { username: string; display_name?: string; password: string }) =>
     request<MeResp>('/api/auth/register', {
@@ -309,6 +330,18 @@ export const api = {
       body: JSON.stringify({ nickname }),
     }),
   claimGuest: () => request<MeResp>('/api/auth/claim-guest', { method: 'POST' }),
+  linkGithub: (password: string) =>
+    request<{ url: string }>('/api/auth/github/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
+  unlinkGithub: (password: string) =>
+    request<UserPublic>('/api/auth/github/link', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    }),
 
   listMcpTokens: () => request<McpTokenInfo[]>('/api/auth/mcp-tokens'),
   createMcpToken: (name: string) =>
@@ -320,6 +353,21 @@ export const api = {
   revokeMcpToken: (id: string) =>
     request<void>(`/api/auth/mcp-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  getAdminSettings: () => request<AdminSettings>('/api/admin/settings'),
+  updateAdminSettings: (body: {
+    github_oauth_enabled: boolean;
+    github_allow_registration: boolean;
+    github_client_id: string;
+    github_client_secret?: string;
+    clear_github_client_secret?: boolean;
+    github_callback_url: string;
+    github_allowed_org: string;
+  }) =>
+    request<AdminSettings>('/api/admin/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   listAdminUsers: () => request<AdminUserRow[]>('/api/admin/users'),
   updateUserRole: (id: string, is_admin: boolean) =>
     request<void>(`/api/admin/users/${encodeURIComponent(id)}/role`, {

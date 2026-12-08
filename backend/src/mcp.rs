@@ -753,6 +753,7 @@ mod tests {
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let state = AppState {
             db: pool,
+            http: reqwest::Client::new(),
             cfg: Arc::new(AppConfig {
                 data_dir: dir.path().to_path_buf(),
                 frontend_dir: dir.path().join("frontend"),
@@ -839,6 +840,7 @@ mod tests {
 
         let state = AppState {
             db: pool.clone(),
+            http: reqwest::Client::new(),
             cfg: Arc::new(AppConfig {
                 data_dir: dir.path().to_path_buf(),
                 frontend_dir: dir.path().join("frontend"),
@@ -951,6 +953,7 @@ mod tests {
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         let state = AppState {
             db: pool,
+            http: reqwest::Client::new(),
             cfg: Arc::new(AppConfig {
                 data_dir: dir.path().to_path_buf(),
                 frontend_dir: dir.path().join("frontend"),

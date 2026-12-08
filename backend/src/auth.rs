@@ -58,6 +58,7 @@ pub struct UserPublic {
     pub avatar_url: Option<String>,
     pub is_admin: bool,
     pub is_founder: bool,
+    pub github_login: Option<String>,
     pub created_at: String,
 }
 
@@ -150,6 +151,7 @@ pub struct AdminUserRow {
     pub avatar_url: Option<String>,
     pub is_admin: bool,
     pub is_founder: bool,
+    pub github_login: Option<String>,
     pub created_at: String,
     pub topic_count: i64,
     pub instance_count: i64,
@@ -261,11 +263,18 @@ fn clear_cookie(state: &AppState, jar: &CookieJar, name: &str) {
     jar.add(cookie);
 }
 
+pub(crate) fn session_hash(jar: &CookieJar) -> AppResult<String> {
+    let cookie = jar
+        .get(SESSION_COOKIE)
+        .ok_or_else(|| AppError::unauthorized("请先登录账号"))?;
+    Ok(hash_token(cookie.value_str()))
+}
+
 pub async fn fetch_user_by_id(state: &AppState, user_id: &str) -> AppResult<Option<UserPublic>> {
     let user = sqlx::query_as::<_, UserPublic>(
         "SELECT id, username, display_name, bio, avatar_hue,
                 CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
-                is_admin, is_founder, created_at
+                is_admin, is_founder, github_login, created_at
          FROM users
          WHERE id = ?1",
     )
@@ -284,7 +293,7 @@ pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Op
     let user = sqlx::query_as::<_, UserPublic>(
         "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue,
                 CASE WHEN u.avatar_file IS NOT NULL AND u.avatar_file != '' THEN '/api/avatars/' || u.avatar_file ELSE NULL END AS avatar_url,
-                u.is_admin, u.is_founder, u.created_at
+                u.is_admin, u.is_founder, u.github_login, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?1 AND s.expires_at > ?2",
@@ -604,6 +613,7 @@ pub async fn register(
         avatar_url: None,
         is_admin,
         is_founder,
+        github_login: None,
         created_at,
     };
 
@@ -635,7 +645,7 @@ pub async fn login(
     let row = sqlx::query_as::<_, LoginRow>(
         "SELECT id, username, display_name, bio, avatar_hue,
                 CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
-                is_admin, is_founder, created_at, password_hash
+                is_admin, is_founder, github_login, created_at, password_hash
          FROM users WHERE username = ?1",
     )
     .bind(&username)
@@ -650,6 +660,11 @@ pub async fn login(
     else {
         return Err(invalid());
     };
+    if password_hash.trim().is_empty() {
+        return Err(AppError::unauthorized(
+            "该账号通过 GitHub 创建且未设置站内密码，请使用 GitHub 登录",
+        ));
+    }
     if !verify_password(req.password, password_hash).await? {
         return Err(invalid());
     }
@@ -937,7 +952,7 @@ pub async fn list_admin_users(
     let users = sqlx::query_as::<_, AdminUserRow>(
         "SELECT u.id, u.username, u.display_name, u.avatar_hue,
                 CASE WHEN u.avatar_file IS NOT NULL AND u.avatar_file != '' THEN '/api/avatars/' || u.avatar_file ELSE NULL END AS avatar_url,
-                u.is_admin, u.is_founder, u.created_at,
+                u.is_admin, u.is_founder, u.github_login, u.created_at,
                 (SELECT COUNT(*) FROM eval_topics t WHERE t.author_user_id = u.id) AS topic_count,
                 (SELECT COUNT(*) FROM eval_instances i WHERE i.author_user_id = u.id) AS instance_count
          FROM users u

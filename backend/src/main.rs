@@ -4,6 +4,7 @@ mod error;
 mod instances;
 mod mcp;
 mod mcp_tokens;
+mod oauth;
 mod seed;
 mod state;
 mod storage;
@@ -126,8 +127,13 @@ async fn main() -> Result<()> {
         auth::promote_env_founder(&db, &founder_name).await?;
     }
 
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()?;
+
     let state = AppState {
         db,
+        http,
         cfg: Arc::new(AppConfig {
             data_dir,
             frontend_dir,
@@ -145,6 +151,13 @@ async fn main() -> Result<()> {
         )
         .at("/api/health", get(health))
         // Auth & Guest Binding
+        .at("/api/auth/config", get(oauth::public_auth_config))
+        .at("/api/auth/github/start", get(oauth::github_start))
+        .at("/api/auth/github/callback", get(oauth::github_callback))
+        .at(
+            "/api/auth/github/link",
+            post(oauth::github_link).delete(oauth::unlink_github),
+        )
         .at("/api/auth/register", post(auth::register))
         .at("/api/auth/login", post(auth::login))
         .at("/api/auth/logout", post(auth::logout))
@@ -159,6 +172,10 @@ async fn main() -> Result<()> {
         .at("/api/auth/mcp-tokens", get(mcp_tokens::list).post(mcp_tokens::create))
         .at("/api/auth/mcp-tokens/:id", delete(mcp_tokens::revoke))
         // Admin
+        .at(
+            "/api/admin/settings",
+            get(oauth::get_admin_settings).put(oauth::update_admin_settings),
+        )
         .at("/api/admin/users", get(auth::list_admin_users))
         .at("/api/admin/users/:id/role", patch(auth::update_user_role))
         // Topics
