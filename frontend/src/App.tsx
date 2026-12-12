@@ -15,8 +15,9 @@ import { ExplorePage } from './pages/ExplorePage';
 import { InstancePage } from './pages/InstancePage';
 import { ModelViewPage } from './pages/ModelViewPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { DashboardPage } from './pages/DashboardPage';
+import { DashboardPage, type DashboardView } from './pages/DashboardPage';
 import { EditInstancePage } from './pages/EditInstancePage';
+import { EditTopicPage } from './pages/EditTopicPage';
 import {
   applyThemeConfig,
   loadThemeConfig,
@@ -30,7 +31,8 @@ type Route =
   | { page: 'models'; model: string | null }
   | { page: 'instance'; id: string }
   | { page: 'edit-instance'; id: string }
-  | { page: 'dashboard' }
+  | { page: 'edit-topic'; slug: string }
+  | { page: 'dashboard'; view: DashboardView }
   | { page: 'settings' }
   | { page: 'admin' };
 
@@ -45,7 +47,8 @@ function decodeSeg(seg: string): string {
 function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
-  if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard' };
+  if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard', view: 'instances' };
+  if (/^\/dashboard\/topics\/?$/.test(pathname)) return { page: 'dashboard', view: 'topics' };
   const editMatch = /^\/instances\/([^/]+)\/edit\/?$/.exec(pathname);
   if (editMatch) return { page: 'edit-instance', id: decodeSeg(editMatch[1]) };
   const modelMatch = /^\/models\/([^/]+)\/?$/.exec(pathname);
@@ -53,6 +56,8 @@ function parseRoute(pathname: string): Route {
   if (/^\/models\/?$/.test(pathname)) return { page: 'models', model: null };
   const instMatch = /^\/(?:t\/[^/]+\/)?instances\/([^/]+)\/?$/.exec(pathname);
   if (instMatch) return { page: 'instance', id: decodeSeg(instMatch[1]) };
+  const topicEditMatch = /^\/t\/([^/]+)\/edit\/?$/.exec(pathname);
+  if (topicEditMatch) return { page: 'edit-topic', slug: decodeSeg(topicEditMatch[1]) };
   const topicMatch = /^\/t\/([^/]+)\/?$/.exec(pathname);
   if (topicMatch) return { page: 'topic', slug: decodeSeg(topicMatch[1]) };
   return { page: 'explore' };
@@ -191,7 +196,11 @@ export function App() {
       <Navbar
         user={user}
         guest={guest}
-        activeView={route.page === 'models' ? 'models' : 'topics'}
+        activeView={
+          route.page === 'models' ? 'models' :
+          route.page === 'explore' || route.page === 'topic' ? 'topics' :
+          ['dashboard', 'edit-instance', 'edit-topic'].includes(route.page) ? 'dashboard' : 'other'
+        }
         themeMode={themeConfig.mode}
         onToggleThemeMode={() =>
           updateThemeConfig({ mode: themeConfig.mode === 'dark' ? 'light' : 'dark' })
@@ -267,6 +276,7 @@ export function App() {
             setRoute({ page: 'topic', slug });
           }}
           onOpenInstance={(id) => navigate(`/instances/${id}`)}
+          onEditTopic={(slug) => navigate('/t/' + encodeURIComponent(slug) + '/edit')}
           onOpenCreateTopic={() => setShowCreateTopic(true)}
           onActorMayHaveChanged={refreshMe}
           onToast={showToast}
@@ -315,10 +325,18 @@ export function App() {
         />
       )}
 
-      {route.page === 'dashboard' && user && <DashboardPage key={user.id} onNavigate={navigate} />}
+      {route.page === 'dashboard' && user && (
+        <DashboardPage key={user.id + ':' + route.view} view={route.view}
+          onNavigate={navigate} onCreateTopic={() => setShowCreateTopic(true)} />
+      )}
 
       {route.page === 'edit-instance' && user && (
         <EditInstancePage key={user.id + ':' + route.id} id={route.id} onNavigate={navigate} />
+      )}
+
+      {route.page === 'edit-topic' && (
+        <EditTopicPage key={route.slug + ':' + (user?.id ?? guest?.id ?? '')}
+          slug={route.slug} onNavigate={navigate} />
       )}
 
       {requiresLogin && !user && (

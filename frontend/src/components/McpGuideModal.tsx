@@ -130,7 +130,7 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
           <h2 id="mcp-guide-title" className="text-lg font-bold text-ink">
             MCP
           </h2>
-          <InfoTip text="配置后将实例链接发给 Agent，即可自动拉题、制定验收并回传全量产物" align="left" />
+          <InfoTip text="复制实例链接可以拉题和回传产物。配置个人令牌后，也可以查看评测看板、编辑主题和实例。" align="left" />
         </div>
 
         {/* Endpoint Box */}

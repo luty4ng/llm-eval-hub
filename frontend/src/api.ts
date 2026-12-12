@@ -182,12 +182,20 @@ export interface InstanceDetail extends InstanceItem {
   source_files: SourceFileEntry[];
 }
 
-export interface MyInstancesPage {
-  items: Pick<InstanceItem, 'id' | 'title' | 'topic_title' | 'harness' | 'llm_model' | 'status' | 'updated_at'>[];
+export interface DashboardPageData<T> {
+  items: T[];
   page: number;
   page_count: number;
   total: number;
 }
+
+export type DashboardInstance = Pick<InstanceItem,
+  'id' | 'title' | 'topic_title' | 'harness' | 'llm_model' | 'status' | 'summary' | 'duration_ms' | 'total_tokens' | 'updated_at'
+>;
+export type DashboardTopic = Pick<TopicDetail, 'slug' | 'title' | 'summary' | 'category' | 'instance_count' | 'updated_at'>;
+export type TopicUpdate = Partial<Pick<TopicDetail, 'title' | 'summary' | 'prompt' | 'category' | 'tags' | 'acceptance_criteria'>> & {
+  expected_updated_at: string;
+};
 
 export interface ModelTaskEntry {
   instance_id: string;
@@ -401,6 +409,12 @@ export const api = {
     return request<{ items: TopicCard[]; total: number }>(`/api/topics${qs ? `?${qs}` : ''}`);
   },
   getTopic: (slug: string) => request<TopicDetail>(`/api/topics/${encodeURIComponent(slug)}`),
+  updateTopic: (slug: string, changes: TopicUpdate) =>
+    request<TopicDetail>(`/api/topics/${encodeURIComponent(slug)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    }),
   createTopic: (body: {
     title: string;
     slug?: string;
@@ -421,7 +435,8 @@ export const api = {
 
   listTopicInstances: (slug: string) =>
     request<InstanceItem[]>(`/api/topics/${encodeURIComponent(slug)}/instances`),
-  listMyInstances: (page: number) => request<MyInstancesPage>(`/api/auth/me/instances?page=${page}`),
+  listMyInstances: (page: number) => request<DashboardPageData<DashboardInstance>>(`/api/auth/me/instances?page=${page}`),
+  listMyTopics: (page: number) => request<DashboardPageData<DashboardTopic>>(`/api/auth/me/topics?page=${page}`),
   createInstance: (
     slug: string,
     body: {
