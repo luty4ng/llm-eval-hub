@@ -326,6 +326,15 @@ export function InstancePage({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {instance.can_edit && (
+            <button
+              type="button"
+              onClick={() => onNavigate('/instances/' + encodeURIComponent(instance.id) + '/edit')}
+              className="min-h-9 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
+            >
+              编辑评测
+            </button>
+          )}
           {isAdmin && (
             <button
               type="button"
@@ -371,6 +380,9 @@ export function InstancePage({
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="rounded bg-subtle px-2 py-0.5 font-mono-num font-semibold text-ink-2">
+                    {instance.llm_model}
+                  </span>
+                  <span className="rounded bg-subtle px-2 py-0.5 font-mono-num font-semibold text-ink-2">
                     {instance.harness}
                   </span>
                   <span
@@ -388,7 +400,7 @@ export function InstancePage({
                 </div>
 
                 <h1 className="mt-2 font-display text-2xl font-bold text-ink sm:text-[1.75rem]">
-                  {instance.llm_model}
+                  {instance.title || instance.llm_model}
                 </h1>
                 {instance.summary && (
                   <p className="mt-1.5 max-w-[70ch] text-sm leading-6 text-ink-2">

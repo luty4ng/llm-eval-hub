@@ -75,6 +75,25 @@ jobs:
             --data '{"username":"release_smoke","password":"sample-new"}' \
             "$base_url/api/auth/login" | jq -e '.user.username == "release_smoke"'
 
+          curl --fail --silent --show-error --cookie first.cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"slug":"release-smoke","title":"Release smoke test","prompt":"Check the evaluation editor."}' \
+            "$base_url/api/topics" | jq -e '.slug == "release-smoke"'
+          evaluation="$(curl --fail --silent --show-error --cookie first.cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"title":"Original run","harness":"Smoke test harness","llm_model":"Smoke test model"}' \
+            "$base_url/api/topics/release-smoke/instances")"
+          id="$(jq -er .id <<<"$evaluation")"
+          updated_at="$(jq -er .updated_at <<<"$evaluation")"
+          curl --fail --silent --show-error --cookie first.cookies "$base_url/api/auth/me/instances" \
+            | jq -e --arg id "$id" '.total == 1 and .items[0].id == $id and (.items[0] | has("submit_token") | not)'
+          curl --fail --silent --show-error --cookie first.cookies --request PATCH \
+            --form-string "expected_updated_at=$updated_at" --form-string 'title=Edited run' \
+            --form-string 'summary=Saved from the editor' "$base_url/api/instances/$id" \
+            | jq -e '.can_edit and .status == "pending"'
+          curl --fail --silent --show-error "$base_url/api/instances/$id" \
+            | jq -e '.title == "Edited run" and .summary == "Saved from the editor" and .can_edit == false'
+
       - name: Export release image
         if: github.ref_type == 'tag'
         run: |

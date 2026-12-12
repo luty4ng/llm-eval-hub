@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        Actor, UserPublic, current_actor_opt, hash_token, random_hex, require_admin,
+        Actor, UserPublic, current_actor_opt, hash_token, random_hex, require_admin, require_user,
         resolve_or_create_actor,
     },
     error::{AppError, AppResult},
@@ -90,6 +90,7 @@ pub struct InstanceItem {
     pub stances: StanceSummary,
     pub author: AuthorBadge,
     pub is_owner: bool,
+    pub can_edit: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submit_token: Option<String>,
     pub created_at: String,
@@ -101,6 +102,30 @@ pub struct InstanceDetail {
     #[serde(flatten)]
     pub item: InstanceItem,
     pub source_files: Vec<SourceFileEntry>,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct MyInstance {
+    id: String,
+    title: String,
+    topic_title: String,
+    harness: String,
+    llm_model: String,
+    status: String,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+pub struct MyInstancesQuery {
+    page: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct MyInstancesPage {
+    items: Vec<MyInstance>,
+    page: i64,
+    page_count: i64,
+    total: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -344,6 +369,9 @@ async fn hydrate_instance(
     let is_owner = actor
         .map(|a| a.owns(row.author_user_id.as_deref(), row.author_guest_id.as_deref()))
         .unwrap_or(false);
+    let can_edit = actor
+        .and_then(Actor::user_id)
+        .is_some_and(|id| row.author_user_id.as_deref() == Some(id));
 
     let report_url = make_report_url(
         row.report_bundle_id.as_deref(),
@@ -394,6 +422,7 @@ async fn hydrate_instance(
             row.guest_avatar_hue,
         ),
         is_owner,
+        can_edit,
         submit_token: is_owner.then_some(row.submit_token_plain),
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -553,6 +582,7 @@ struct AuthCheckRow {
     title: String,
     harness: String,
     llm_model: String,
+    updated_at: String,
     submit_token_hash: String,
     duration_ms: i64,
     input_tokens: i64,
@@ -577,16 +607,9 @@ struct AuthCheckRow {
     author_guest_id: Option<String>,
 }
 
-pub async fn apply_submission(
-    state: &AppState,
-    instance_id: &str,
-    actor: Option<&Actor>,
-    bearer_user_id: Option<&str>,
-    submit_token: Option<&str>,
-    payload: SubmitInstancePayload,
-) -> AppResult<InstanceDetail> {
-    let row = sqlx::query_as::<_, AuthCheckRow>(
-        "SELECT id, topic_id, title, harness, llm_model, submit_token_hash,
+async fn load_submission_row(state: &AppState, instance_id: &str) -> AppResult<AuthCheckRow> {
+    sqlx::query_as::<_, AuthCheckRow>(
+        "SELECT id, topic_id, title, harness, llm_model, submit_token_hash, updated_at,
                 duration_ms, input_tokens, output_tokens, cached_tokens, total_tokens,
                 cost_usd, artifact_size_bytes, summary, acceptance_results, acceptance_passed, acceptance_total,
                 trajectory_file, trajectory_steps, source_bundle_id, source_file_count, source_size_bytes,
@@ -597,8 +620,18 @@ pub async fn apply_submission(
     .bind(instance_id.trim())
     .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| AppError::not_found("评测实例不存在"))?;
+    .ok_or_else(|| AppError::not_found("评测实例不存在"))
+}
 
+pub async fn apply_submission(
+    state: &AppState,
+    instance_id: &str,
+    actor: Option<&Actor>,
+    bearer_user_id: Option<&str>,
+    submit_token: Option<&str>,
+    payload: SubmitInstancePayload,
+) -> AppResult<InstanceDetail> {
+    let row = load_submission_row(state, instance_id).await?;
     let token_from_payload = submit_token
         .or(payload.submit_token.as_deref())
         .map(str::trim)
@@ -616,6 +649,44 @@ pub async fn apply_submission(
         ));
     }
 
+    save_instance(state, row, actor, payload, None).await
+}
+
+struct InstanceEdit<'a> {
+    author_id: &'a str,
+    clear_cost: bool,
+}
+
+// New files are disposable until the database points to them.
+#[derive(Default)]
+struct UncommittedArtifacts {
+    trajectory: Option<PathBuf>,
+    source: Option<PathBuf>,
+    report: Option<PathBuf>,
+}
+
+impl Drop for UncommittedArtifacts {
+    fn drop(&mut self) {
+        if let Some(path) = self.trajectory.take() {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(path) = self.source.take() {
+            let _ = std::fs::remove_file(path.with_extension("zip"));
+            let _ = std::fs::remove_dir_all(path);
+        }
+        if let Some(path) = self.report.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+async fn save_instance(
+    state: &AppState,
+    row: AuthCheckRow,
+    actor: Option<&Actor>,
+    payload: SubmitInstancePayload,
+    edit: Option<InstanceEdit<'_>>,
+) -> AppResult<InstanceDetail> {
     if payload.source_files.is_some() && payload.source_zip_base64.is_some() {
         return Err(AppError::bad_request(
             "source_files 与 source_zip_base64 不能同时提供",
@@ -669,7 +740,11 @@ pub async fn apply_submission(
             }
         })
         .max(0);
-    let cost_usd = payload.cost_usd.or(row.cost_usd);
+    let cost_usd = if edit.as_ref().is_some_and(|edit| edit.clear_cost) {
+        None
+    } else {
+        payload.cost_usd.or(row.cost_usd)
+    };
 
     let (acceptance_results_json, acceptance_passed, acceptance_total) =
         if let Some(items) = payload.acceptance_results {
@@ -685,73 +760,82 @@ pub async fn apply_submission(
             )
         };
 
+    let mut new_artifacts = UncommittedArtifacts::default();
+    let mut obsolete_trajectory = None;
     let (trajectory_file, trajectory_steps) = if let Some(traj) = payload.trajectory {
         let dir = state.trajectories_dir();
         let id_clone = row.id.clone();
         let (file, steps) = tokio::task::spawn_blocking(move || save_trajectory(&dir, &id_clone, &traj))
             .await
             .map_err(AppError::internal)??;
+        new_artifacts.trajectory = Some(state.trajectories_dir().join(&file));
+        obsolete_trajectory = row.trajectory_file;
         (Some(file), steps)
     } else {
         (row.trajectory_file, row.trajectory_steps)
     };
 
-    let (source_bundle_id, source_file_count, source_size_bytes) =
-        if let Some(files) = payload.source_files {
-            let dir = state.sources_dir();
-            let saved =
-                tokio::task::spawn_blocking(move || save_inline_source_files(&dir, &files))
-                    .await
-                    .map_err(AppError::internal)??;
-            (Some(saved.bundle_id), saved.file_count, saved.total_bytes)
-        } else if let Some(zip_b64) = payload.source_zip_base64 {
-            let bytes = STANDARD
-                .decode(zip_b64.trim())
-                .map_err(|_| AppError::bad_request("source_zip_base64 不是合法的 Base64"))?;
-            let dir = state.sources_dir();
-            let saved =
-                tokio::task::spawn_blocking(move || save_zip_bundle(&dir, &bytes, false, true))
-                    .await
-                    .map_err(AppError::internal)??;
-            (Some(saved.bundle_id), saved.file_count, saved.total_bytes)
-        } else {
-            (
-                row.source_bundle_id,
-                row.source_file_count,
-                row.source_size_bytes,
-            )
-        };
-
-    let (report_bundle_id, report_entry_file, report_size_bytes) =
-        if let Some(html) = payload.html_report {
-            let dir = state.reports_dir();
-            let saved = tokio::task::spawn_blocking(move || {
-                save_single_html_report(&dir, html.as_bytes())
-            })
+    let (source_bundle_id, source_file_count, source_size_bytes) = if let Some(files) =
+        payload.source_files
+    {
+        let dir = state.sources_dir();
+        let saved = tokio::task::spawn_blocking(move || save_inline_source_files(&dir, &files))
             .await
             .map_err(AppError::internal)??;
-            (Some(saved.bundle_id), saved.entry_file, saved.total_bytes)
-        } else if let Some(zip_b64) = payload.report_zip_base64 {
-            let bytes = STANDARD
-                .decode(zip_b64.trim())
-                .map_err(|_| AppError::bad_request("report_zip_base64 不是合法的 Base64"))?;
-            let dir = state.reports_dir();
-            let saved =
-                tokio::task::spawn_blocking(move || save_zip_bundle(&dir, &bytes, true, false))
-                    .await
-                    .map_err(AppError::internal)??;
-            (Some(saved.bundle_id), saved.entry_file, saved.total_bytes)
-        } else {
-            (
-                row.report_bundle_id,
-                row.report_entry_file,
-                row.report_size_bytes,
-            )
-        };
+        new_artifacts.source = Some(state.sources_dir().join(&saved.bundle_id));
+        (Some(saved.bundle_id), saved.file_count, saved.total_bytes)
+    } else if let Some(zip_b64) = payload.source_zip_base64 {
+        let bytes = STANDARD
+            .decode(zip_b64.trim())
+            .map_err(|_| AppError::bad_request("source_zip_base64 不是合法的 Base64"))?;
+        let dir = state.sources_dir();
+        let saved = tokio::task::spawn_blocking(move || save_zip_bundle(&dir, &bytes, false, true))
+            .await
+            .map_err(AppError::internal)??;
+        new_artifacts.source = Some(state.sources_dir().join(&saved.bundle_id));
+        (Some(saved.bundle_id), saved.file_count, saved.total_bytes)
+    } else {
+        (
+            row.source_bundle_id,
+            row.source_file_count,
+            row.source_size_bytes,
+        )
+    };
+
+    let (report_bundle_id, report_entry_file, report_size_bytes) = if let Some(html) =
+        payload.html_report
+    {
+        let dir = state.reports_dir();
+        let saved =
+            tokio::task::spawn_blocking(move || save_single_html_report(&dir, html.as_bytes()))
+                .await
+                .map_err(AppError::internal)??;
+        new_artifacts.report = Some(state.reports_dir().join(&saved.bundle_id));
+        (Some(saved.bundle_id), saved.entry_file, saved.total_bytes)
+    } else if let Some(zip_b64) = payload.report_zip_base64 {
+        let bytes = STANDARD
+            .decode(zip_b64.trim())
+            .map_err(|_| AppError::bad_request("report_zip_base64 不是合法的 Base64"))?;
+        let dir = state.reports_dir();
+        let saved = tokio::task::spawn_blocking(move || save_zip_bundle(&dir, &bytes, true, false))
+            .await
+            .map_err(AppError::internal)??;
+        new_artifacts.report = Some(state.reports_dir().join(&saved.bundle_id));
+        (Some(saved.bundle_id), saved.entry_file, saved.total_bytes)
+    } else {
+        (
+            row.report_bundle_id,
+            row.report_entry_file,
+            row.report_size_bytes,
+        )
+    };
 
     let artifact_size_bytes = payload
         .artifact_size_bytes
         .unwrap_or_else(|| {
+            if edit.is_some() && new_artifacts.source.is_none() && new_artifacts.report.is_none() {
+                return row.artifact_size_bytes;
+            }
             let computed = source_size_bytes.saturating_add(report_size_bytes);
             if computed > 0 {
                 computed
@@ -762,9 +846,11 @@ pub async fn apply_submission(
         .max(0);
 
     let now = Utc::now().to_rfc3339();
-    sqlx::query(
+    let mut tx = state.db.begin().await?;
+    let result = sqlx::query(
         "UPDATE eval_instances SET
-            title = ?1, harness = ?2, llm_model = ?3, status = 'submitted',
+            title = ?1, harness = ?2, llm_model = ?3,
+            status = CASE WHEN ?26 IS NULL THEN 'submitted' ELSE status END,
             duration_ms = ?4, input_tokens = ?5, output_tokens = ?6, cached_tokens = ?7, total_tokens = ?8,
             cost_usd = ?9, artifact_size_bytes = ?10, summary = ?11,
             acceptance_results = ?12, acceptance_passed = ?13, acceptance_total = ?14,
@@ -772,7 +858,7 @@ pub async fn apply_submission(
             source_bundle_id = ?17, source_file_count = ?18, source_size_bytes = ?19,
             report_bundle_id = ?20, report_entry_file = ?21, report_size_bytes = ?22,
             updated_at = ?23
-         WHERE id = ?24",
+         WHERE id = ?24 AND updated_at = ?25 AND (?26 IS NULL OR author_user_id = ?26)",
     )
     .bind(&title)
     .bind(&harness)
@@ -798,16 +884,63 @@ pub async fn apply_submission(
     .bind(report_size_bytes)
     .bind(&now)
     .bind(&row.id)
-    .execute(&state.db)
+    .bind(&row.updated_at)
+    .bind(edit.as_ref().map(|edit| edit.author_id))
+    .execute(&mut *tx)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::conflict("评测已更新，请刷新后重新编辑"));
+    }
 
     sqlx::query("UPDATE eval_topics SET updated_at = ?1 WHERE id = ?2")
         .bind(&now)
         .bind(&row.topic_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
+    new_artifacts.trajectory = None;
+    new_artifacts.source = None;
+    new_artifacts.report = None;
+    if let Some(file) = obsolete_trajectory {
+        let _ = tokio::fs::remove_file(state.trajectories_dir().join(file)).await;
+    }
 
     fetch_instance_detail(state, &row.id, actor).await
+}
+
+#[handler]
+pub async fn list_my_instances(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    Query(query): Query<MyInstancesQuery>,
+) -> AppResult<Json<MyInstancesPage>> {
+    const PAGE_SIZE: i64 = 24;
+    let user = require_user(state, jar).await?;
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM eval_instances WHERE author_user_id = ?1")
+            .bind(&user.id)
+            .fetch_one(&state.db)
+            .await?;
+    let page_count = ((total + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+    let page = query.page.unwrap_or(1).clamp(1, page_count);
+    let items = sqlx::query_as::<_, MyInstance>(
+        "SELECT i.id, i.title, t.title AS topic_title, i.harness, i.llm_model, i.status, i.updated_at
+         FROM eval_instances i
+         JOIN eval_topics t ON t.id = i.topic_id
+         WHERE i.author_user_id = ?1
+         ORDER BY i.created_at DESC, i.id DESC LIMIT ?2 OFFSET ?3",
+    )
+    .bind(&user.id)
+    .bind(PAGE_SIZE)
+    .bind((page - 1) * PAGE_SIZE)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(MyInstancesPage {
+        items,
+        page,
+        page_count,
+        total,
+    }))
 }
 
 #[handler]
@@ -901,7 +1034,7 @@ pub async fn submit_instance_multipart(
     jar: &CookieJar,
     req: &Request,
     PathParam(id): PathParam<String>,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> AppResult<Json<InstanceDetail>> {
     let actor = current_actor_opt(state, jar).await?;
     let bearer_user = bearer_owner(&state.db, req).await?;
@@ -910,8 +1043,97 @@ pub async fn submit_instance_multipart(
         .get("x-submit-token")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let form = read_submission_form(multipart, false).await?;
+    let detail = apply_submission(
+        state,
+        &id,
+        actor.as_ref(),
+        bearer_user.as_deref(),
+        header_token.as_deref(),
+        form.payload,
+    )
+    .await?;
+    Ok(Json(detail))
+}
 
-    let mut payload = SubmitInstancePayload::default();
+#[handler]
+pub async fn edit_instance(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    PathParam(id): PathParam<String>,
+    multipart: Multipart,
+) -> AppResult<Json<InstanceDetail>> {
+    let user = require_user(state, jar).await?;
+    let row = load_submission_row(state, &id).await?;
+    if row.author_user_id.as_deref() != Some(user.id.as_str()) {
+        return Err(AppError::forbidden("仅评测创建者可编辑"));
+    }
+    let SubmissionForm {
+        payload,
+        expected_updated_at,
+        clear_cost,
+    } = read_submission_form(multipart, true).await?;
+    let expected_updated_at = expected_updated_at
+        .ok_or_else(|| AppError::bad_request("缺少评测版本，请刷新后重新编辑"))?;
+    if expected_updated_at != row.updated_at {
+        return Err(AppError::conflict("评测已更新，请刷新后重新编辑"));
+    }
+    for (value, label, limit) in [
+        (payload.title.as_deref(), "标题", 100),
+        (payload.harness.as_deref(), "Harness", 64),
+        (payload.llm_model.as_deref(), "模型", 80),
+    ] {
+        if value.is_some_and(|text| {
+            let text = text.trim();
+            text.is_empty() || text.chars().count() > limit
+        }) {
+            return Err(AppError::bad_request(format!(
+                "{label}须为 1–{limit} 个字符"
+            )));
+        }
+    }
+    if payload
+        .summary
+        .as_deref()
+        .is_some_and(|text| text.trim().chars().count() > 2000)
+    {
+        return Err(AppError::bad_request("评测描述最多 2000 个字符"));
+    }
+    if payload
+        .acceptance_results
+        .as_ref()
+        .is_some_and(|items| items.iter().any(|item| item.title.trim().is_empty()))
+    {
+        return Err(AppError::bad_request("验收项内容不能为空"));
+    }
+    let actor = Actor::User(user.clone());
+    let detail = save_instance(
+        state,
+        row,
+        Some(&actor),
+        payload,
+        Some(InstanceEdit {
+            author_id: &user.id,
+            clear_cost,
+        }),
+    )
+    .await?;
+    Ok(Json(detail))
+}
+
+#[derive(Default)]
+struct SubmissionForm {
+    payload: SubmitInstancePayload,
+    expected_updated_at: Option<String>,
+    clear_cost: bool,
+}
+
+async fn read_submission_form(
+    mut multipart: Multipart,
+    editing: bool,
+) -> AppResult<SubmissionForm> {
+    let mut form = SubmissionForm::default();
+    let payload = &mut form.payload;
 
     while let Some(field) = multipart
         .next_field()
@@ -922,31 +1144,41 @@ pub async fn submit_instance_multipart(
         let filename = field.file_name().unwrap_or("").to_ascii_lowercase();
         match name.as_str() {
             "submit_token" => payload.submit_token = Some(field.text().await.unwrap_or_default()),
+            "expected_updated_at" if editing => form.expected_updated_at = field.text().await.ok(),
+            "clear_cost" if editing => {
+                form.clear_cost = field.text().await.ok().as_deref() == Some("true")
+            }
             "title" => payload.title = Some(field.text().await.unwrap_or_default()),
             "harness" => payload.harness = Some(field.text().await.unwrap_or_default()),
             "llm_model" => payload.llm_model = Some(field.text().await.unwrap_or_default()),
             "summary" => payload.summary = Some(field.text().await.unwrap_or_default()),
-            "duration_ms" => {
-                payload.duration_ms = field.text().await.ok().and_then(|v| v.trim().parse().ok());
-            }
-            "input_tokens" => {
-                payload.input_tokens = field.text().await.ok().and_then(|v| v.trim().parse().ok());
-            }
-            "output_tokens" => {
-                payload.output_tokens = field.text().await.ok().and_then(|v| v.trim().parse().ok());
-            }
-            "cached_tokens" => {
-                payload.cached_tokens = field.text().await.ok().and_then(|v| v.trim().parse().ok());
-            }
-            "total_tokens" => {
-                payload.total_tokens = field.text().await.ok().and_then(|v| v.trim().parse().ok());
+            "duration_ms"
+            | "input_tokens"
+            | "output_tokens"
+            | "cached_tokens"
+            | "total_tokens"
+            | "artifact_size_bytes" => {
+                let value: Option<i64> =
+                    field.text().await.ok().and_then(|v| v.trim().parse().ok());
+                if editing && !value.is_some_and(|v| v >= 0) {
+                    return Err(AppError::bad_request(format!("{name} 须为非负整数")));
+                }
+                match name.as_str() {
+                    "duration_ms" => payload.duration_ms = value,
+                    "input_tokens" => payload.input_tokens = value,
+                    "output_tokens" => payload.output_tokens = value,
+                    "cached_tokens" => payload.cached_tokens = value,
+                    "total_tokens" => payload.total_tokens = value,
+                    _ => payload.artifact_size_bytes = value,
+                }
             }
             "cost_usd" => {
-                payload.cost_usd = field.text().await.ok().and_then(|v| v.trim().parse().ok());
-            }
-            "artifact_size_bytes" => {
-                payload.artifact_size_bytes =
+                let value: Option<f64> =
                     field.text().await.ok().and_then(|v| v.trim().parse().ok());
+                if editing && !value.is_some_and(|v| v.is_finite() && v >= 0.0) {
+                    return Err(AppError::bad_request("费用须为非负数字"));
+                }
+                payload.cost_usd = value;
             }
             "acceptance_results" => {
                 let text = field.text().await.unwrap_or_default();
@@ -957,7 +1189,14 @@ pub async fn submit_instance_multipart(
                 }
             }
             "trajectory" | "trajectory_file" => {
-                let text = field.text().await.unwrap_or_default();
+                let text = match field.text().await {
+                    Ok(text) => text,
+                    Err(_) if editing => return Err(AppError::bad_request("无法读取轨迹文件")),
+                    Err(_) => String::new(),
+                };
+                if editing && text.trim().is_empty() {
+                    return Err(AppError::bad_request("轨迹文件不能为空"));
+                }
                 if !text.trim().is_empty() {
                     payload.trajectory = Some(text);
                 }
@@ -967,6 +1206,9 @@ pub async fn submit_instance_multipart(
                     .bytes()
                     .await
                     .map_err(|_| AppError::bad_request("读取报告文件失败"))?;
+                if editing && bytes.is_empty() {
+                    return Err(AppError::bad_request("报告文件不能为空"));
+                }
                 if !bytes.is_empty() {
                     if filename.ends_with(".zip") {
                         payload.report_zip_base64 = Some(STANDARD.encode(&bytes));
@@ -982,6 +1224,9 @@ pub async fn submit_instance_multipart(
                     .bytes()
                     .await
                     .map_err(|_| AppError::bad_request("读取源码文件失败"))?;
+                if editing && bytes.is_empty() {
+                    return Err(AppError::bad_request("源码文件不能为空"));
+                }
                 if !bytes.is_empty() {
                     if filename.ends_with(".zip") {
                         payload.source_zip_base64 = Some(STANDARD.encode(&bytes));
@@ -1003,16 +1248,7 @@ pub async fn submit_instance_multipart(
         }
     }
 
-    let detail = apply_submission(
-        state,
-        &id,
-        actor.as_ref(),
-        bearer_user.as_deref(),
-        header_token.as_deref(),
-        payload,
-    )
-    .await?;
-    Ok(Json(detail))
+    Ok(form)
 }
 
 #[derive(Debug, Clone, Serialize)]

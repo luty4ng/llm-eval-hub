@@ -292,6 +292,9 @@ export function Navbar({
                 <button type="button" className={menuItem} onClick={() => goAccount('/settings')}>
                   <span>个人配置</span>
                 </button>
+                <button type="button" className={menuItem} onClick={() => goAccount('/dashboard')}>
+                  <span>个人看板</span>
+                </button>
                 <div className="my-1 border-t border-line" />
                 <button
                   type="button"
@@ -408,6 +411,13 @@ export function Navbar({
 
             {user ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => goAccount('/dashboard')}
+                  className="flex min-h-10 w-full items-center justify-between rounded-md border border-line bg-surface px-3.5 text-sm font-medium text-ink"
+                >
+                  个人看板
+                </button>
                 {user.is_admin && (
                   <button
                     type="button"

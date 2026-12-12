@@ -15,6 +15,8 @@ import { ExplorePage } from './pages/ExplorePage';
 import { InstancePage } from './pages/InstancePage';
 import { ModelViewPage } from './pages/ModelViewPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { EditInstancePage } from './pages/EditInstancePage';
 import {
   applyThemeConfig,
   loadThemeConfig,
@@ -27,6 +29,8 @@ type Route =
   | { page: 'topic'; slug: string }
   | { page: 'models'; model: string | null }
   | { page: 'instance'; id: string }
+  | { page: 'edit-instance'; id: string }
+  | { page: 'dashboard' }
   | { page: 'settings' }
   | { page: 'admin' };
 
@@ -41,6 +45,9 @@ function decodeSeg(seg: string): string {
 function parseRoute(pathname: string): Route {
   if (/^\/admin\/?$/.test(pathname)) return { page: 'admin' };
   if (/^\/settings\/?$/.test(pathname)) return { page: 'settings' };
+  if (/^\/dashboard\/?$/.test(pathname)) return { page: 'dashboard' };
+  const editMatch = /^\/instances\/([^/]+)\/edit\/?$/.exec(pathname);
+  if (editMatch) return { page: 'edit-instance', id: decodeSeg(editMatch[1]) };
   const modelMatch = /^\/models\/([^/]+)\/?$/.exec(pathname);
   if (modelMatch) return { page: 'models', model: decodeSeg(modelMatch[1]) };
   if (/^\/models\/?$/.test(pathname)) return { page: 'models', model: null };
@@ -177,7 +184,7 @@ export function App() {
     }
   }
 
-  const requiresLogin = route.page === 'admin';
+  const requiresLogin = route.page === 'admin' || route.page === 'dashboard' || route.page === 'edit-instance';
 
   return (
     <div className="app-shell flex min-h-dvh flex-col overflow-x-clip bg-bg text-ink">
@@ -306,6 +313,12 @@ export function App() {
           onUserUpdated={setUser}
           onOpenAuth={(m) => setAuthMode(m)}
         />
+      )}
+
+      {route.page === 'dashboard' && user && <DashboardPage key={user.id} onNavigate={navigate} />}
+
+      {route.page === 'edit-instance' && user && (
+        <EditInstancePage key={user.id + ':' + route.id} id={route.id} onNavigate={navigate} />
       )}
 
       {requiresLogin && !user && (

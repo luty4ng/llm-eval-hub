@@ -166,6 +166,7 @@ export interface InstanceItem {
   stances: StanceSummary;
   author: AuthorBadge;
   is_owner: boolean;
+  can_edit: boolean;
   submit_token?: string;
   created_at: string;
   updated_at: string;
@@ -179,6 +180,13 @@ export interface SourceFileEntry {
 
 export interface InstanceDetail extends InstanceItem {
   source_files: SourceFileEntry[];
+}
+
+export interface MyInstancesPage {
+  items: Pick<InstanceItem, 'id' | 'title' | 'topic_title' | 'harness' | 'llm_model' | 'status' | 'updated_at'>[];
+  page: number;
+  page_count: number;
+  total: number;
 }
 
 export interface ModelTaskEntry {
@@ -413,6 +421,7 @@ export const api = {
 
   listTopicInstances: (slug: string) =>
     request<InstanceItem[]>(`/api/topics/${encodeURIComponent(slug)}/instances`),
+  listMyInstances: (page: number) => request<MyInstancesPage>(`/api/auth/me/instances?page=${page}`),
   createInstance: (
     slug: string,
     body: {
@@ -429,6 +438,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
   getInstance: (id: string) => request<InstanceDetail>(`/api/instances/${encodeURIComponent(id)}`),
+  editInstance: (id: string, form: FormData) =>
+    request<InstanceDetail>(`/api/instances/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: form,
+    }),
   deleteInstance: (id: string) =>
     request<void>(`/api/instances/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   uploadInstanceMultipart: (id: string, form: FormData) =>
