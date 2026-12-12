@@ -219,7 +219,9 @@ pub(crate) async fn confirm_password(
         .fetch_one(&state.db)
         .await?;
     if hash.trim().is_empty() {
-        return Err(AppError::bad_request("当前账号通过 GitHub 创建，未设置站内密码"));
+        return Err(AppError::bad_request(
+            "当前账号通过 GitHub 创建，未设置站内密码",
+        ));
     }
     if !verify_password(password, hash.clone()).await? {
         return Err(AppError::unauthorized("当前密码不正确"));
