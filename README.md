@@ -154,6 +154,10 @@ GitHub 的 `production` 环境允许发布 Tag 和 `main`。也可以从 `main` 
 | `create_topic` | 写入 | 创建新的评测主题（标题、Prompt、简介、分类、标签与验收标准） |
 | `create_eval_instance` | 写入 | 在指定主题下创建新的评测实例并返回提交令牌与 Agent 链接 |
 | `submit_eval_result` | 写入 | 回传耗时、Token、执行轨迹、验收清单、源码包与自包含 HTML 报告 |
+| `list_my_instances` | 个人令牌，只读 | 分页查看评测看板中自己的实例，包括待提交记录 |
+| `list_my_topics` | 个人令牌，只读 | 分页查看自己创建的评测主题 |
+| `update_eval_instance` | 实例创建者写入 | 修改实例资料、运行数据、验收结果及产物。将查询得到的 `updated_at` 传给 `expected_updated_at` |
+| `update_topic` | 主题创建者或管理员写入 | 修改标题、简介、提示词、分类、标签和验收标准，建议传入 `expected_updated_at` |
 | `update_instance_tier` | 管理员写入 | 调整评测实例的「从夯到拉」档位、排序与裁判评语（需管理员/创建者 Bearer Token） |
 
 > [!NOTE]

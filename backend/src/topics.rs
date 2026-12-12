@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use poem::{
     handler,
@@ -10,7 +12,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    auth::{Actor, avatar_url_from_file, current_actor_opt, resolve_or_create_actor},
+    auth::{Actor, avatar_url_from_file, current_actor_opt, require_user, resolve_or_create_actor},
     error::{AppError, AppResult},
     state::AppState,
 };
@@ -125,14 +127,39 @@ pub struct CreateTopicReq {
     pub guest_nickname: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateTopicReq {
+    /// Version returned by get_topic or list_my_topics. Include it to detect stale edits.
+    pub expected_updated_at: Option<String>,
     pub title: Option<String>,
     pub summary: Option<String>,
     pub prompt: Option<String>,
     pub category: Option<String>,
     pub tags: Option<Vec<String>>,
     pub acceptance_criteria: Option<Vec<AcceptanceCriterionInput>>,
+}
+
+#[derive(FromRow, Serialize, JsonSchema)]
+pub struct MyTopic {
+    slug: String,
+    title: String,
+    summary: String,
+    category: String,
+    instance_count: i64,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+pub struct MyTopicsQuery {
+    page: Option<i64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct MyTopicsPage {
+    items: Vec<MyTopic>,
+    page: i64,
+    page_count: i64,
+    total: i64,
 }
 
 #[derive(Debug, Deserialize, Clone, JsonSchema)]
@@ -258,7 +285,15 @@ fn normalize_criteria(
 ) -> Vec<AcceptanceCriterion> {
     let mut out = Vec::new();
     if let Some(list) = items {
-        for (idx, item) in list.into_iter().enumerate() {
+        let reserved: HashSet<String> = list
+            .iter()
+            .filter_map(|item| item.id.as_deref().map(str::trim))
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut used = HashSet::new();
+        let mut next_id = 1;
+        for item in list {
             let title = item.title.trim().to_owned();
             if title.is_empty() {
                 continue;
@@ -266,8 +301,17 @@ fn normalize_criteria(
             let id = item
                 .id
                 .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("c{}", idx + 1));
+                .filter(|id| !id.is_empty() && !used.contains(id))
+                .unwrap_or_else(|| {
+                    loop {
+                        let id = format!("c{next_id}");
+                        next_id += 1;
+                        if !reserved.contains(&id) && !used.contains(&id) {
+                            break id;
+                        }
+                    }
+                });
+            used.insert(id.clone());
             out.push(AcceptanceCriterion {
                 id,
                 title: title.chars().take(120).collect(),
@@ -544,6 +588,50 @@ pub async fn get_topic(
     Ok(Json(topic))
 }
 
+#[handler]
+pub async fn list_my_topics(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    Query(query): Query<MyTopicsQuery>,
+) -> AppResult<Json<MyTopicsPage>> {
+    let user = require_user(state, jar).await?;
+    Ok(Json(
+        list_my_topics_for_user(state, &user.id, query.page).await?,
+    ))
+}
+
+pub async fn list_my_topics_for_user(
+    state: &AppState,
+    user_id: &str,
+    requested_page: Option<i64>,
+) -> AppResult<MyTopicsPage> {
+    const PAGE_SIZE: i64 = 24;
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM eval_topics WHERE author_user_id = ?1")
+            .bind(user_id)
+            .fetch_one(&state.db)
+            .await?;
+    let page_count = ((total + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+    let page = requested_page.unwrap_or(1).clamp(1, page_count);
+    let items = sqlx::query_as::<_, MyTopic>(
+        "SELECT t.slug, t.title, t.summary, t.category, t.updated_at,
+                (SELECT COUNT(*) FROM eval_instances i WHERE i.topic_id = t.id) AS instance_count
+         FROM eval_topics t WHERE t.author_user_id = ?1
+         ORDER BY t.created_at DESC, t.id DESC LIMIT ?2 OFFSET ?3",
+    )
+    .bind(user_id)
+    .bind(PAGE_SIZE)
+    .bind((page - 1) * PAGE_SIZE)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(MyTopicsPage {
+        items,
+        page,
+        page_count,
+        total,
+    })
+}
+
 pub async fn create_topic_internal(
     state: &AppState,
     user_id: Option<&str>,
@@ -639,7 +727,17 @@ pub async fn update_topic(
     let actor = current_actor_opt(state, jar)
         .await?
         .ok_or_else(|| AppError::unauthorized("无权编辑此评测主题"))?;
+    Ok(Json(
+        update_topic_for_actor(state, &slug, &actor, req).await?,
+    ))
+}
 
+pub async fn update_topic_for_actor(
+    state: &AppState,
+    slug_or_id: &str,
+    actor: &Actor,
+    req: UpdateTopicReq,
+) -> AppResult<TopicDetail> {
     #[derive(FromRow)]
     struct OwnerRow {
         id: String,
@@ -652,19 +750,28 @@ pub async fn update_topic(
         tags: String,
         author_user_id: Option<String>,
         author_guest_id: Option<String>,
+        updated_at: String,
     }
 
     let row = sqlx::query_as::<_, OwnerRow>(
-        "SELECT id, slug, title, summary, prompt, acceptance_criteria, category, tags, author_user_id, author_guest_id
+        "SELECT id, slug, title, summary, prompt, acceptance_criteria, category, tags,
+                author_user_id, author_guest_id, updated_at
          FROM eval_topics WHERE slug = ?1 OR id = ?1",
     )
-    .bind(&slug)
+    .bind(slug_or_id)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::not_found("评测主题不存在"))?;
 
     if !actor.owns(row.author_user_id.as_deref(), row.author_guest_id.as_deref()) {
         return Err(AppError::forbidden("仅主题创建者或管理员可编辑"));
+    }
+    if req
+        .expected_updated_at
+        .as_deref()
+        .is_some_and(|version| version != row.updated_at)
+    {
+        return Err(AppError::conflict("主题已更新，请刷新后重新编辑"));
     }
 
     let title = match req.title {
@@ -714,10 +821,10 @@ pub async fn update_topic(
     };
     let now = Utc::now().to_rfc3339();
 
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE eval_topics
          SET title = ?1, summary = ?2, prompt = ?3, acceptance_criteria = ?4, category = ?5, tags = ?6, updated_at = ?7
-         WHERE id = ?8",
+         WHERE id = ?8 AND updated_at = ?9",
     )
     .bind(&title)
     .bind(&summary)
@@ -727,11 +834,14 @@ pub async fn update_topic(
     .bind(&tags)
     .bind(&now)
     .bind(&row.id)
+    .bind(&row.updated_at)
     .execute(&state.db)
     .await?;
 
-    let detail = fetch_topic_by_slug_or_id(state, &row.slug, Some(&actor)).await?;
-    Ok(Json(detail))
+    if result.rows_affected() == 0 {
+        return Err(AppError::conflict("主题已更新，请刷新后重新编辑"));
+    }
+    fetch_topic_by_slug_or_id(state, &row.slug, Some(actor)).await
 }
 
 #[handler]

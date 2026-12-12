@@ -1,6 +1,6 @@
 //! Streamable HTTP MCP server for agent-native evaluation execution and upload.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use poem::{
     Endpoint, EndpointExt, Request, Response,
@@ -20,16 +20,17 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::fetch_user_by_id,
+    auth::{Actor, UserPublic, fetch_user_by_id},
     instances::{
-        self, AcceptanceResultItem, SubmitInstancePayload, UpdateTierReq,
-        create_instance_internal, fetch_instance_detail, fetch_topic_instances,
+        self, AcceptanceResultItem, InstanceChanges, MyInstancesPage, SubmitInstancePayload,
+        UpdateTierReq, create_instance_internal, fetch_instance_detail, fetch_topic_instances,
         parse_instance_reference, update_instance_tier_internal,
     },
     mcp_tokens::bearer_owner,
     state::AppState,
     topics::{
         self, AcceptanceCriterion, AcceptanceCriterionInput, CreateTopicReq, ListTopicsQuery,
+        MyTopicsPage, TopicDetail, UpdateTopicReq,
     },
 };
 
@@ -114,6 +115,7 @@ struct TopicDetailMcp {
     tags: Vec<String>,
     instances: Vec<RankedInstanceMcp>,
     topic_page: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -135,7 +137,7 @@ struct CreateTopicArgs {
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-struct CreatedTopicMcp {
+struct SavedTopicMcp {
     id: String,
     slug: String,
     title: String,
@@ -146,6 +148,34 @@ struct CreatedTopicMcp {
     tags: Vec<String>,
     topic_page: String,
     topic_url: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+struct MyEvaluationsArgs {
+    /// Page number, starting at 1.
+    page: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct UpdateTopicArgs {
+    /// Topic slug or UUID.
+    topic_slug_or_id: String,
+    #[serde(flatten)]
+    changes: UpdateTopicReq,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct UpdateEvalInstanceArgs {
+    /// Evaluation instance UUID or its copied page URL.
+    instance_url_or_id: String,
+    /// The current updated_at returned by get_instance or list_my_instances.
+    expected_updated_at: String,
+    /// Set true to remove the optional cost estimate.
+    #[serde(default)]
+    clear_cost: bool,
+    #[serde(flatten)]
+    changes: InstanceChanges,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -197,42 +227,8 @@ struct CreatedEvalInstanceMcp {
 struct SubmitEvalResultArgs {
     /// Full copied instance URL (including `?token=...` if present) or bare instance UUID.
     instance_url_or_id: String,
-    /// Optional per-instance submit token (not needed if embedded in `instance_url_or_id` or using owner's Bearer token).
-    submit_token: Option<String>,
-    /// Optional run display title.
-    title: Option<String>,
-    /// Harness / coding agent name used during execution.
-    harness: Option<String>,
-    /// LLM model name used during execution.
-    llm_model: Option<String>,
-    /// Total elapsed wall-clock time in milliseconds.
-    duration_ms: Option<i64>,
-    /// Prompt / input tokens consumed.
-    input_tokens: Option<i64>,
-    /// Completion / output tokens consumed.
-    output_tokens: Option<i64>,
-    /// Cached / prompt-cache tokens.
-    cached_tokens: Option<i64>,
-    /// Total tokens consumed (defaults to input_tokens + output_tokens).
-    total_tokens: Option<i64>,
-    /// Optional estimated cost in USD.
-    cost_usd: Option<f64>,
-    /// Total artifact size in bytes (auto-calculated from uploaded source + report if omitted).
-    artifact_size_bytes: Option<i64>,
-    /// Concise summary of implementation, self-test results, and known caveats.
-    summary: Option<String>,
-    /// Per-criterion acceptance verification results.
-    acceptance_results: Option<Vec<AcceptanceResultItem>>,
-    /// Complete execution trajectory as JSON array of steps, JSONL, or markdown log.
-    trajectory: Option<String>,
-    /// Complete source code map: `{ "relative/path.ext": "file content" }`. Mutually exclusive with `source_zip_base64`.
-    source_files: Option<BTreeMap<String, String>>,
-    /// Standard Base64-encoded ZIP of complete source code. Mutually exclusive with `source_files`.
-    source_zip_base64: Option<String>,
-    /// Self-contained HTML evaluation report or playable HTML artifact. Mutually exclusive with `report_zip_base64`.
-    html_report: Option<String>,
-    /// Standard Base64-encoded ZIP of multi-file HTML report (must contain `index.html`). Mutually exclusive with `html_report`.
-    report_zip_base64: Option<String>,
+    #[serde(flatten)]
+    submission: SubmitInstancePayload,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -310,10 +306,101 @@ struct InstanceInspectMcp {
     source_files: Vec<String>,
     report_url: Option<String>,
     instance_page: String,
+    updated_at: String,
+}
+
+impl From<instances::InstanceDetail> for InstanceInspectMcp {
+    fn from(detail: instances::InstanceDetail) -> Self {
+        Self {
+            instance_page: format!("/instances/{}", detail.item.id),
+            instance_id: detail.item.id,
+            topic_slug: detail.item.topic_slug,
+            topic_title: detail.item.topic_title,
+            title: detail.item.title,
+            harness: detail.item.harness,
+            llm_model: detail.item.llm_model,
+            status: detail.item.status,
+            tier: detail.item.tier,
+            tier_note: detail.item.tier_note,
+            duration_ms: detail.item.duration_ms,
+            input_tokens: detail.item.input_tokens,
+            output_tokens: detail.item.output_tokens,
+            cached_tokens: detail.item.cached_tokens,
+            total_tokens: detail.item.total_tokens,
+            cost_usd: detail.item.cost_usd,
+            artifact_size_bytes: detail.item.artifact_size_bytes,
+            summary: detail.item.summary,
+            acceptance_results: detail.item.acceptance_results,
+            trajectory_steps: detail.item.trajectory_steps,
+            source_files: detail.source_files.into_iter().map(|f| f.path).collect(),
+            report_url: detail.item.report_url,
+            updated_at: detail.item.updated_at,
+        }
+    }
+}
+
+impl EvalHubMcp {
+    async fn authenticated_user(&self, parts: &Parts) -> Result<UserPublic, String> {
+        let id = AuthUser::from_request(parts).ok_or_else(missing_personal_token)?;
+        fetch_user_by_id(&self.state, id)
+            .await
+            .map_err(|err| err.to_string())?
+            .ok_or_else(|| "令牌对应用户不存在".to_owned())
+    }
+
+    fn saved_topic(&self, topic: TopicDetail) -> SavedTopicMcp {
+        let topic_page = format!("/t/{}", topic.slug);
+        let base = self.state.cfg.public_base_url.trim_end_matches('/');
+        SavedTopicMcp {
+            id: topic.id,
+            slug: topic.slug,
+            title: topic.title,
+            summary: topic.summary,
+            prompt: topic.prompt,
+            acceptance_criteria: topic.acceptance_criteria,
+            category: topic.category,
+            tags: topic.tags,
+            topic_url: format!("{base}{topic_page}"),
+            topic_page,
+            updated_at: topic.updated_at,
+        }
+    }
+}
+
+fn missing_personal_token() -> String {
+    "需要个人 Bearer Token，请在个人配置生成令牌并配置 Authorization 请求头".to_owned()
 }
 
 #[tool_router]
 impl EvalHubMcp {
+    #[tool(annotations(read_only_hint = true))]
+    /// List the authenticated account's evaluation instances across all topics, including pending drafts.
+    async fn list_my_instances(
+        &self,
+        Parameters(args): Parameters<MyEvaluationsArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<MyInstancesPage>, String> {
+        let user_id = AuthUser::from_request(&parts).ok_or_else(missing_personal_token)?;
+        instances::list_my_instances_for_user(&self.state, user_id, args.page)
+            .await
+            .map(Json)
+            .map_err(|err| err.to_string())
+    }
+
+    #[tool(annotations(read_only_hint = true))]
+    /// List evaluation topics authored by the authenticated account.
+    async fn list_my_topics(
+        &self,
+        Parameters(args): Parameters<MyEvaluationsArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<MyTopicsPage>, String> {
+        let user_id = AuthUser::from_request(&parts).ok_or_else(missing_personal_token)?;
+        topics::list_my_topics_for_user(&self.state, user_id, args.page)
+            .await
+            .map(Json)
+            .map_err(|err| err.to_string())
+    }
+
     #[tool(annotations(read_only_hint = true))]
     /// List or search LLM evaluation topics on the platform.
     async fn list_topics(
@@ -370,6 +457,7 @@ impl EvalHubMcp {
             acceptance_criteria: topic.acceptance_criteria,
             category: topic.category,
             tags: topic.tags,
+            updated_at: topic.updated_at,
             instances: instances
                 .into_iter()
                 .map(|i| RankedInstanceMcp {
@@ -402,7 +490,7 @@ impl EvalHubMcp {
         &self,
         Parameters(args): Parameters<CreateTopicArgs>,
         Extension(parts): Extension<Parts>,
-    ) -> Result<Json<CreatedTopicMcp>, String> {
+    ) -> Result<Json<SavedTopicMcp>, String> {
         let user_id = AuthUser::from_request(&parts);
         let slug = topics::create_topic_internal(
             &self.state,
@@ -424,22 +512,26 @@ impl EvalHubMcp {
         let topic = topics::fetch_topic_by_slug_or_id(&self.state, &slug, None)
             .await
             .map_err(|e| e.to_string())?;
-        let topic_page = format!("/t/{}", topic.slug);
-        let base = self.state.cfg.public_base_url.trim_end_matches('/');
-        let topic_url = format!("{base}{topic_page}");
+        Ok(Json(self.saved_topic(topic)))
+    }
 
-        Ok(Json(CreatedTopicMcp {
-            id: topic.id,
-            slug: topic.slug,
-            title: topic.title,
-            summary: topic.summary,
-            prompt: topic.prompt,
-            acceptance_criteria: topic.acceptance_criteria,
-            category: topic.category,
-            tags: topic.tags,
-            topic_page,
-            topic_url,
-        }))
+    #[tool(annotations(read_only_hint = false, destructive_hint = false))]
+    /// Edit a topic's title, summary, prompt, category, tags, or acceptance criteria as its author or an administrator. Omitted fields are preserved.
+    async fn update_topic(
+        &self,
+        Parameters(args): Parameters<UpdateTopicArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<SavedTopicMcp>, String> {
+        let actor = Actor::User(self.authenticated_user(&parts).await?);
+        let topic = topics::update_topic_for_actor(
+            &self.state,
+            &args.topic_slug_or_id,
+            &actor,
+            args.changes,
+        )
+        .await
+        .map_err(|err| err.to_string())?;
+        Ok(Json(self.saved_topic(topic)))
     }
 
     #[tool(annotations(read_only_hint = true))]
@@ -470,6 +562,29 @@ impl EvalHubMcp {
             instance_page: format!("/instances/{}", detail.item.id),
             upload_instructions: "请先根据本主题的评测目标与提示词，自主制定 3-6 条客观可验证的验收标准，独立完成实现并逐项自测。完成后调用 submit_eval_result 并传入同一个 instance_url_or_id（保留 ?token=...），一并上传 duration_ms、input_tokens、output_tokens、trajectory、由你制定并验证后的 acceptance_results、source_files（或 source_zip_base64）以及 html_report（单文件可交互 HTML 报告或展示页）。".to_owned(),
         }))
+    }
+
+    #[tool(annotations(read_only_hint = false, destructive_hint = false))]
+    /// Edit your own evaluation's metadata, run metrics, acceptance results, and uploaded artifacts. The submission status and tier stay as they are.
+    async fn update_eval_instance(
+        &self,
+        Parameters(args): Parameters<UpdateEvalInstanceArgs>,
+        Extension(parts): Extension<Parts>,
+    ) -> Result<Json<InstanceInspectMcp>, String> {
+        let user = self.authenticated_user(&parts).await?;
+        let (id, _) =
+            parse_instance_reference(&args.instance_url_or_id).map_err(|err| err.to_string())?;
+        let detail = instances::edit_instance_for_user(
+            &self.state,
+            &id,
+            user,
+            &args.expected_updated_at,
+            args.changes,
+            args.clear_cost,
+        )
+        .await
+        .map_err(|err| err.to_string())?;
+        Ok(Json(detail.into()))
     }
 
     #[tool(annotations(
@@ -532,35 +647,14 @@ impl EvalHubMcp {
         let (instance_id, url_token) =
             parse_instance_reference(&args.instance_url_or_id).map_err(|e| e.to_string())?;
         let bearer_user = AuthUser::from_request(&parts);
-        let effective_token = args.submit_token.or(url_token);
-
-        let payload = SubmitInstancePayload {
-            submit_token: effective_token.clone(),
-            title: args.title,
-            harness: args.harness,
-            llm_model: args.llm_model,
-            duration_ms: args.duration_ms,
-            input_tokens: args.input_tokens,
-            output_tokens: args.output_tokens,
-            cached_tokens: args.cached_tokens,
-            total_tokens: args.total_tokens,
-            cost_usd: args.cost_usd,
-            artifact_size_bytes: args.artifact_size_bytes,
-            summary: args.summary,
-            acceptance_results: args.acceptance_results,
-            trajectory: args.trajectory,
-            source_files: args.source_files,
-            source_zip_base64: args.source_zip_base64,
-            html_report: args.html_report,
-            report_zip_base64: args.report_zip_base64,
-        };
-
+        let mut payload = args.submission;
+        payload.submit_token = payload.submit_token.or(url_token);
         let detail = instances::apply_submission(
             &self.state,
             &instance_id,
             None,
             bearer_user,
-            effective_token.as_deref(),
+            None,
             payload,
         )
         .await
@@ -649,37 +743,14 @@ impl EvalHubMcp {
         let detail = fetch_instance_detail(&self.state, &instance_id, None)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(Json(InstanceInspectMcp {
-            instance_page: format!("/instances/{}", detail.item.id),
-            instance_id: detail.item.id,
-            topic_slug: detail.item.topic_slug,
-            topic_title: detail.item.topic_title,
-            title: detail.item.title,
-            harness: detail.item.harness,
-            llm_model: detail.item.llm_model,
-            status: detail.item.status,
-            tier: detail.item.tier,
-            tier_note: detail.item.tier_note,
-            duration_ms: detail.item.duration_ms,
-            input_tokens: detail.item.input_tokens,
-            output_tokens: detail.item.output_tokens,
-            cached_tokens: detail.item.cached_tokens,
-            total_tokens: detail.item.total_tokens,
-            cost_usd: detail.item.cost_usd,
-            artifact_size_bytes: detail.item.artifact_size_bytes,
-            summary: detail.item.summary,
-            acceptance_results: detail.item.acceptance_results,
-            trajectory_steps: detail.item.trajectory_steps,
-            source_files: detail.source_files.into_iter().map(|f| f.path).collect(),
-            report_url: detail.item.report_url,
-        }))
+        Ok(Json(detail.into()))
     }
 }
 
 #[tool_handler(
     router = self.tool_router,
     name = "game-dev-eval-hub",
-    instructions = "LLM Evaluation Tier-List Hub MCP server. Supports creating topics (create_topic), creating instances (create_eval_instance), fetching tasks from copied instance URLs (get_eval_task), submitting full evaluation artifacts (submit_eval_result), inspecting topics/instances (list_topics, get_topic, get_instance), and updating tier placements as an authenticated admin/founder (update_instance_tier)."
+    instructions = "LLM Evaluation Tier-List Hub. Create topics and instances, fetch tasks, and submit full evaluation artifacts. With a personal Bearer token, use list_my_instances and list_my_topics to find your work. Use update_eval_instance to edit your own runs and update_topic to edit topics you manage. Administrator tokens can adjust tiers with update_instance_tier."
 )]
 impl ServerHandler for EvalHubMcp {}
 
@@ -786,9 +857,13 @@ mod tests {
                 "get_eval_task",
                 "get_instance",
                 "get_topic",
+                "list_my_instances",
+                "list_my_topics",
                 "list_topics",
                 "submit_eval_result",
-                "update_instance_tier"
+                "update_eval_instance",
+                "update_instance_tier",
+                "update_topic"
             ]
         );
     }

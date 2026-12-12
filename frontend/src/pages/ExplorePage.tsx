@@ -10,6 +10,7 @@ interface ExplorePageProps {
   guest: GuestPublic | null;
   onSelectTopic: (slug: string) => void;
   onOpenInstance: (id: string) => void;
+  onEditTopic: (slug: string) => void;
   onOpenCreateTopic: () => void;
   onActorMayHaveChanged: () => void;
   onToast: (message: string) => void;
@@ -23,6 +24,7 @@ export function ExplorePage({
   guest,
   onSelectTopic,
   onOpenInstance,
+  onEditTopic,
   onOpenCreateTopic,
   onActorMayHaveChanged,
   onToast,
@@ -230,6 +232,7 @@ export function ExplorePage({
             guest={guest}
             refreshKey={refreshKey}
             onOpenInstance={onOpenInstance}
+            onEditTopic={onEditTopic}
             onTopicDeleted={(deletedSlug) => {
               const remaining = topics.filter((t) => t.slug !== deletedSlug);
               setTopics(remaining);

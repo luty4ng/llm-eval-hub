@@ -104,7 +104,7 @@ pub struct InstanceDetail {
     pub source_files: Vec<SourceFileEntry>,
 }
 
-#[derive(FromRow, Serialize)]
+#[derive(FromRow, Serialize, JsonSchema)]
 pub struct MyInstance {
     id: String,
     title: String,
@@ -112,6 +112,9 @@ pub struct MyInstance {
     harness: String,
     llm_model: String,
     status: String,
+    summary: String,
+    duration_ms: i64,
+    total_tokens: i64,
     updated_at: String,
 }
 
@@ -120,7 +123,7 @@ pub struct MyInstancesQuery {
     page: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct MyInstancesPage {
     items: Vec<MyInstance>,
     page: i64,
@@ -143,6 +146,12 @@ pub struct CreateInstanceReq {
 pub struct SubmitInstancePayload {
     /// Optional per-instance submit token (extracted automatically if passed via copied URL).
     pub submit_token: Option<String>,
+    #[serde(flatten)]
+    pub changes: InstanceChanges,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct InstanceChanges {
     /// Optional display title for this evaluation run.
     pub title: Option<String>,
     /// Coding agent / harness name, e.g. `Claude Code`, `Codex`, `Cursor`, `Antigravity`.
@@ -649,7 +658,7 @@ pub async fn apply_submission(
         ));
     }
 
-    save_instance(state, row, actor, payload, None).await
+    save_instance(state, row, actor, payload.changes, None).await
 }
 
 struct InstanceEdit<'a> {
@@ -684,7 +693,7 @@ async fn save_instance(
     state: &AppState,
     row: AuthCheckRow,
     actor: Option<&Actor>,
-    payload: SubmitInstancePayload,
+    payload: InstanceChanges,
     edit: Option<InstanceEdit<'_>>,
 ) -> AppResult<InstanceDetail> {
     if payload.source_files.is_some() && payload.source_zip_base64.is_some() {
@@ -914,33 +923,44 @@ pub async fn list_my_instances(
     jar: &CookieJar,
     Query(query): Query<MyInstancesQuery>,
 ) -> AppResult<Json<MyInstancesPage>> {
-    const PAGE_SIZE: i64 = 24;
     let user = require_user(state, jar).await?;
+    Ok(Json(
+        list_my_instances_for_user(state, &user.id, query.page).await?,
+    ))
+}
+
+pub async fn list_my_instances_for_user(
+    state: &AppState,
+    user_id: &str,
+    requested_page: Option<i64>,
+) -> AppResult<MyInstancesPage> {
+    const PAGE_SIZE: i64 = 24;
     let total: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM eval_instances WHERE author_user_id = ?1")
-            .bind(&user.id)
+            .bind(user_id)
             .fetch_one(&state.db)
             .await?;
     let page_count = ((total + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
-    let page = query.page.unwrap_or(1).clamp(1, page_count);
+    let page = requested_page.unwrap_or(1).clamp(1, page_count);
     let items = sqlx::query_as::<_, MyInstance>(
-        "SELECT i.id, i.title, t.title AS topic_title, i.harness, i.llm_model, i.status, i.updated_at
+        "SELECT i.id, i.title, t.title AS topic_title, i.harness, i.llm_model, i.status,
+                i.summary, i.duration_ms, i.total_tokens, i.updated_at
          FROM eval_instances i
          JOIN eval_topics t ON t.id = i.topic_id
          WHERE i.author_user_id = ?1
          ORDER BY i.created_at DESC, i.id DESC LIMIT ?2 OFFSET ?3",
     )
-    .bind(&user.id)
+    .bind(user_id)
     .bind(PAGE_SIZE)
     .bind((page - 1) * PAGE_SIZE)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(MyInstancesPage {
+    Ok(MyInstancesPage {
         items,
         page,
         page_count,
         total,
-    }))
+    })
 }
 
 #[handler]
@@ -1064,10 +1084,7 @@ pub async fn edit_instance(
     multipart: Multipart,
 ) -> AppResult<Json<InstanceDetail>> {
     let user = require_user(state, jar).await?;
-    let row = load_submission_row(state, &id).await?;
-    if row.author_user_id.as_deref() != Some(user.id.as_str()) {
-        return Err(AppError::forbidden("仅评测创建者可编辑"));
-    }
+    let row = load_owned_instance_for_edit(state, &id, &user.id).await?;
     let SubmissionForm {
         payload,
         expected_updated_at,
@@ -1075,6 +1092,50 @@ pub async fn edit_instance(
     } = read_submission_form(multipart, true).await?;
     let expected_updated_at = expected_updated_at
         .ok_or_else(|| AppError::bad_request("缺少评测版本，请刷新后重新编辑"))?;
+    let detail = apply_owned_edit(
+        state,
+        row,
+        user,
+        &expected_updated_at,
+        payload.changes,
+        clear_cost,
+    )
+    .await?;
+    Ok(Json(detail))
+}
+
+async fn load_owned_instance_for_edit(
+    state: &AppState,
+    id: &str,
+    user_id: &str,
+) -> AppResult<AuthCheckRow> {
+    let row = load_submission_row(state, id).await?;
+    if row.author_user_id.as_deref() != Some(user_id) {
+        return Err(AppError::forbidden("仅评测创建者可编辑"));
+    }
+    Ok(row)
+}
+
+pub async fn edit_instance_for_user(
+    state: &AppState,
+    id: &str,
+    user: UserPublic,
+    expected_updated_at: &str,
+    changes: InstanceChanges,
+    clear_cost: bool,
+) -> AppResult<InstanceDetail> {
+    let row = load_owned_instance_for_edit(state, id, &user.id).await?;
+    apply_owned_edit(state, row, user, expected_updated_at, changes, clear_cost).await
+}
+
+async fn apply_owned_edit(
+    state: &AppState,
+    row: AuthCheckRow,
+    user: UserPublic,
+    expected_updated_at: &str,
+    payload: InstanceChanges,
+    clear_cost: bool,
+) -> AppResult<InstanceDetail> {
     if expected_updated_at != row.updated_at {
         return Err(AppError::conflict("评测已更新，请刷新后重新编辑"));
     }
@@ -1106,8 +1167,28 @@ pub async fn edit_instance(
     {
         return Err(AppError::bad_request("验收项内容不能为空"));
     }
+    if [
+        payload.duration_ms,
+        payload.input_tokens,
+        payload.output_tokens,
+        payload.cached_tokens,
+        payload.total_tokens,
+        payload.artifact_size_bytes,
+    ]
+    .into_iter()
+    .flatten()
+    .any(|value| value < 0)
+    {
+        return Err(AppError::bad_request("运行数据须为非负整数"));
+    }
+    if payload
+        .cost_usd
+        .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
+    {
+        return Err(AppError::bad_request("费用须为非负数字"));
+    }
     let actor = Actor::User(user.clone());
-    let detail = save_instance(
+    save_instance(
         state,
         row,
         Some(&actor),
@@ -1117,8 +1198,7 @@ pub async fn edit_instance(
             clear_cost,
         }),
     )
-    .await?;
-    Ok(Json(detail))
+    .await
 }
 
 #[derive(Default)]
@@ -1133,7 +1213,7 @@ async fn read_submission_form(
     editing: bool,
 ) -> AppResult<SubmissionForm> {
     let mut form = SubmissionForm::default();
-    let payload = &mut form.payload;
+    let payload = &mut form.payload.changes;
 
     while let Some(field) = multipart
         .next_field()
@@ -1143,7 +1223,9 @@ async fn read_submission_form(
         let name = field.name().unwrap_or("").to_owned();
         let filename = field.file_name().unwrap_or("").to_ascii_lowercase();
         match name.as_str() {
-            "submit_token" => payload.submit_token = Some(field.text().await.unwrap_or_default()),
+            "submit_token" => {
+                form.payload.submit_token = Some(field.text().await.unwrap_or_default())
+            }
             "expected_updated_at" if editing => form.expected_updated_at = field.text().await.ok(),
             "clear_cost" if editing => {
                 form.clear_cost = field.text().await.ok().as_deref() == Some("true")

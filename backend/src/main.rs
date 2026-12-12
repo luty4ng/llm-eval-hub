@@ -171,6 +171,7 @@ async fn main() -> Result<()> {
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
         .at("/api/auth/me/password", put(auth::change_password))
         .at("/api/auth/me/instances", get(instances::list_my_instances))
+        .at("/api/auth/me/topics", get(topics::list_my_topics))
         .at(
             "/api/auth/me/avatar",
             post(auth::upload_avatar).delete(auth::delete_avatar),

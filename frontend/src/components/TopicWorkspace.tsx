@@ -21,6 +21,7 @@ interface TopicWorkspaceProps {
   guest: GuestPublic | null;
   refreshKey: number;
   onOpenInstance: (id: string) => void;
+  onEditTopic: (slug: string) => void;
   onTopicDeleted: (slug: string) => void;
   onTopicDataChanged: () => void;
   onActorMayHaveChanged: () => void;
@@ -33,6 +34,7 @@ export function TopicWorkspace({
   guest,
   refreshKey,
   onOpenInstance,
+  onEditTopic,
   onTopicDeleted,
   onTopicDataChanged,
   onActorMayHaveChanged,
@@ -285,13 +287,19 @@ export function TopicWorkspace({
             </button>
 
             {topic.is_owner && (
-              <button
-                type="button"
-                onClick={handleDeleteTopic}
-                className="min-h-9 rounded-md border border-err-border bg-err-bg px-3 text-xs font-semibold text-err-ink hover:opacity-90"
-              >
-                删除
-              </button>
+              <>
+                <button type="button" onClick={() => onEditTopic(topic.slug)}
+                  className="min-h-9 rounded-md border border-line bg-bg px-3 text-xs font-semibold text-ink hover:border-line-strong hover:bg-subtle">
+                  编辑主题
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteTopic}
+                  className="min-h-9 rounded-md border border-err-border bg-err-bg px-3 text-xs font-semibold text-err-ink hover:opacity-90"
+                >
+                  删除
+                </button>
+              </>
             )}
           </div>
         </div>
