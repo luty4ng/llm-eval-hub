@@ -10,6 +10,7 @@ export interface UserPublic {
   is_admin: boolean;
   is_founder: boolean;
   github_login: string | null;
+  has_password: boolean;
   created_at: string;
 }
 
@@ -311,6 +312,12 @@ export const api = {
   updateMe: (body: { display_name?: string; bio?: string; avatar_hue?: number }) =>
     request<MeResp>('/api/auth/me', {
       method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<void>('/api/auth/me/password', {
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),

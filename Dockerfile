@@ -21,6 +21,10 @@ RUN cargo build --release --locked
 
 # Stage 3: Minimal runtime image
 FROM debian:bookworm-slim AS runtime
+ARG APP_RELEASE_TAG=dev
+ARG APP_REVISION=unknown
+LABEL org.opencontainers.image.version=$APP_RELEASE_TAG \
+      org.opencontainers.image.revision=$APP_REVISION
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -37,6 +41,8 @@ ENV HOST=0.0.0.0 \
     PORT=8080 \
     DATA_DIR=/data \
     FRONTEND_DIR=/app/dist \
+    APP_RELEASE_TAG=${APP_RELEASE_TAG} \
+    APP_REVISION=${APP_REVISION} \
     RUST_LOG=info
 
 USER 1000:1000

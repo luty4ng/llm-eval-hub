@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::{
     auth::{
-        UserPublic, bind_guest_to_user, create_session, fetch_user_by_id, require_admin,
-        require_user, session_hash, verify_password,
+        UserPublic, bind_guest_to_user, confirm_password, create_session, fetch_user_by_id,
+        require_admin, require_user, session_hash,
     },
     error::{AppError, AppResult},
     state::AppState,
@@ -420,20 +420,6 @@ fn github_authorization(
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "S256");
     authorize
-}
-
-async fn confirm_password(state: &AppState, user_id: &str, password: String) -> AppResult<String> {
-    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?1")
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await?;
-    if hash.trim().is_empty() {
-        return Err(AppError::bad_request("当前账号通过 GitHub 创建，未设置站内密码"));
-    }
-    if !verify_password(password, hash.clone()).await? {
-        return Err(AppError::unauthorized("当前密码不正确"));
-    }
-    Ok(hash)
 }
 
 #[handler]

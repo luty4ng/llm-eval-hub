@@ -21,6 +21,81 @@ interface SettingsPageProps {
   onOpenAuth: (mode: 'login' | 'register') => void;
 }
 
+function PasswordSettings({ user }: { user: UserPublic }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  async function changePassword(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const currentPassword = String(fields.get('current_password') ?? '');
+    const newPassword = String(fields.get('new_password') ?? '');
+    if (newPassword !== fields.get('confirm_password')) {
+      setMessage({ kind: 'error', text: '两次输入的新密码不一致' });
+      return;
+    }
+
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.changePassword({ current_password: currentPassword, new_password: newPassword });
+      form.reset();
+      setMessage({ kind: 'ok', text: '密码已修改，其他设备需要重新登录。' });
+    } catch (err) {
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : '修改密码失败' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-md border border-line bg-surface p-5" aria-labelledby="password-heading">
+      <h2 id="password-heading" className="text-base font-bold text-ink">修改密码</h2>
+      {user.has_password ? (
+        <form onSubmit={changePassword}>
+          <fieldset disabled={busy} className="mt-3 grid gap-3">
+            <input name="username" autoComplete="username" value={user.username} readOnly hidden />
+            {[
+              ['current_password', '当前密码', 'current-password'],
+              ['new_password', '新密码', 'new-password'],
+              ['confirm_password', '确认新密码', 'new-password'],
+            ].map(([name, label, autoComplete]) => (
+              <label key={name} className="grid gap-1 text-xs font-medium text-ink-2">
+                {label}
+                <input
+                  name={name}
+                  type="password"
+                  autoComplete={autoComplete}
+                  required
+                  className="h-9 w-full rounded-md border border-line bg-subtle px-3 text-sm text-ink focus:border-line-strong focus:outline-none"
+                />
+              </label>
+            ))}
+            <button
+              type="submit"
+              className="min-h-9 justify-self-start rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50"
+            >
+              {busy ? '修改中...' : '修改密码'}
+            </button>
+          </fieldset>
+          {message && (
+            <p
+              role={message.kind === 'error' ? 'alert' : 'status'}
+              className={`mt-2 text-xs font-medium ${message.kind === 'error' ? 'text-err-ink' : 'text-ok-ink'}`}
+            >
+              {message.text}
+            </p>
+          )}
+        </form>
+      ) : (
+        <p className="mt-2 text-xs text-ink-2">此账号使用 GitHub 登录，尚未设置站内密码。</p>
+      )}
+    </section>
+  );
+}
+
 export function SettingsPage({
   user,
   authConfig,
@@ -469,6 +544,7 @@ export function SettingsPage({
           </form>
 
           <div className="space-y-6 lg:col-span-7">
+            <PasswordSettings key={user.id} user={user} />
             {(authConfig.github_enabled || user.github_login) && (
               <section className="rounded-md border border-line bg-surface p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">

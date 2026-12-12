@@ -1,0 +1,183 @@
+name: Build, Release and Deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build and check Docker image
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          version=dev
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor "$revision" origin/main
+            version="$GITHUB_REF_NAME"
+          fi
+          docker build --build-arg "APP_RELEASE_TAG=$version" --build-arg "APP_REVISION=$revision" \
+            --tag "llm-eval-hub:$version" .
+          docker run --detach --name eval-hub-smoke --publish 127.0.0.1::8080 \
+            --env SEED_DEMO_DATA=false "llm-eval-hub:$version"
+          trap 'docker rm -f eval-hub-smoke >/dev/null' EXIT
+          base_url="http://$(docker port eval-hub-smoke 8080/tcp)"
+          health="$(curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            --retry-delay 1 --max-time 5 "$base_url/api/health")"
+          jq -e --arg version "$version" --arg revision "$revision" \
+            '.status == "ok" and .version == $version and .revision == $revision' <<<"$health"
+          curl --fail --silent --show-error "$base_url/settings" >/dev/null
+          status="$(curl --silent --show-error --write-out '%{http_code}' --output /dev/null \
+            --request PUT --header 'Content-Type: application/json' \
+            --data '{"current_password":"sample-old","new_password":"sample-new"}' \
+            "$base_url/api/auth/me/password")"
+          test "$status" = 401
+          curl --fail --silent --show-error --cookie-jar first.cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"username":"release_smoke","password":"sample-old"}' \
+            "$base_url/api/auth/register" | jq -e '.user.has_password == true'
+          curl --fail --silent --show-error --cookie-jar second.cookies \
+            --header 'Content-Type: application/json' \
+            --data '{"username":"release_smoke","password":"sample-old"}' \
+            "$base_url/api/auth/login" | jq -e '.user.username == "release_smoke"'
+          curl --fail --silent --show-error --cookie first.cookies --cookie-jar first.cookies \
+            --request PUT --header 'Content-Type: application/json' \
+            --data '{"current_password":"sample-old","new_password":"sample-new"}' \
+            "$base_url/api/auth/me/password"
+          curl --fail --silent --show-error --cookie first.cookies "$base_url/api/auth/me" \
+            | jq -e '.user.username == "release_smoke"'
+          curl --fail --silent --show-error --cookie second.cookies "$base_url/api/auth/me" \
+            | jq -e '.user == null'
+          status="$(curl --silent --show-error --write-out '%{http_code}' --output /dev/null \
+            --header 'Content-Type: application/json' \
+            --data '{"username":"release_smoke","password":"sample-old"}' "$base_url/api/auth/login")"
+          test "$status" = 401
+          curl --fail --silent --show-error --header 'Content-Type: application/json' \
+            --data '{"username":"release_smoke","password":"sample-new"}' \
+            "$base_url/api/auth/login" | jq -e '.user.username == "release_smoke"'
+
+      - name: Export release image
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          docker save "llm-eval-hub:$GITHUB_REF_NAME" | gzip -1 > llm-eval-hub-linux-amd64.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: release-image
+          path: llm-eval-hub-linux-amd64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      digest: ${{ steps.asset.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-image
+
+      - name: Publish GitHub Release
+        id: asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=llm-eval-hub-linux-amd64.tar.gz
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" "$asset" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi
+          digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+            --jq '.assets[] | select(.name == "llm-eval-hub-linux-amd64.tar.gz") | .digest')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy to Luty Server
+    needs: publish
+    runs-on: [self-hosted, linux, x64, luty-server]
+    timeout-minutes: 15
+    permissions: {}
+    environment:
+      name: production
+      url: https://llmeval.luty.tech
+    concurrency:
+      group: llm-eval-hub-production
+      cancel-in-progress: false
+    steps:
+      - name: Load image and verify the deployed release
+        env:
+          EXPECTED_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(hostname -s)" = luty-server
+          archive="$(mktemp)"
+          trap 'rm -f -- "$archive"' EXIT
+          release_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --retry 3 --max-time 180 --output "$archive" "$release_url/llm-eval-hub-linux-amd64.tar.gz"
+          printf '%s  %s\n' "${EXPECTED_DIGEST#sha256:}" "$archive" | sha256sum --check --status
+          docker load --input "$archive"
+          release_image="llm-eval-hub:$GITHUB_REF_NAME"
+          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$release_image")"
+          test "$image_revision" = "$GITHUB_SHA"
+
+          cd /srv/llm-eval-hub
+          compose=(docker compose --project-directory /srv/llm-eval-hub -f compose.server.yaml --env-file .env)
+          image="$("${compose[@]}" config --format json | jq -er '.services.app.image')"
+          previous_container="$("${compose[@]}" ps --all --quiet app)"
+          previous_image="$(docker inspect --format '{{.Image}}' "$previous_container")"
+          docker tag "$release_image" "$image"
+          if "${compose[@]}" up --detach --no-deps --pull never --wait --wait-timeout 100 app \
+            && curl --fail --silent --show-error --max-time 8 http://127.0.0.1:48400/api/health \
+              | jq -e --arg version "$GITHUB_REF_NAME" --arg revision "$GITHUB_SHA" \
+                '.status == "ok" and .version == $version and .revision == $revision'; then
+            echo "Luty Server is running $GITHUB_REF_NAME ($GITHUB_SHA)."
+          else
+            echo "::error::The new release failed its health check. Restoring the previous image."
+            docker tag "$previous_image" "$image"
+            "${compose[@]}" up --detach --no-deps --pull never --wait --wait-timeout 100 app
+            exit 1
+          fi
+
+  verify:
+    name: Verify public HTTPS
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the version served over HTTPS
+        run: |
+          set -euo pipefail
+          for attempt in {1..20}; do
+            if curl --fail --silent --show-error --max-time 5 \
+              "https://llmeval.luty.tech/api/health?revision=$GITHUB_SHA" \
+              | jq -e --arg version "$GITHUB_REF_NAME" --arg revision "$GITHUB_SHA" \
+                '.status == "ok" and .version == $version and .revision == $revision'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The public endpoint did not serve $GITHUB_REF_NAME ($GITHUB_SHA)."
+          exit 1
