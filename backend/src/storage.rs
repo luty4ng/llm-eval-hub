@@ -337,7 +337,7 @@ pub fn save_trajectory(trajectories_dir: &Path, instance_id: &str, content: &str
     if bytes.len() > MAX_TRAJECTORY_BYTES {
         return Err(AppError::bad_request("轨迹文件超过 32 MiB 上限"));
     }
-    let filename = format!("{instance_id}.json");
+    let filename = format!("{instance_id}-{}.json", Uuid::new_v4());
     let path = trajectories_dir.join(&filename);
     fs::write(&path, bytes)?;
     let steps = count_trajectory_steps(content);

@@ -170,6 +170,7 @@ async fn main() -> Result<()> {
         .at("/api/auth/logout", post(auth::logout))
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
         .at("/api/auth/me/password", put(auth::change_password))
+        .at("/api/auth/me/instances", get(instances::list_my_instances))
         .at(
             "/api/auth/me/avatar",
             post(auth::upload_avatar).delete(auth::delete_avatar),
@@ -208,7 +209,9 @@ async fn main() -> Result<()> {
         )
         .at(
             "/api/instances/:id",
-            get(instances::get_instance).delete(instances::delete_instance),
+            get(instances::get_instance)
+                .patch(instances::edit_instance)
+                .delete(instances::delete_instance),
         )
         .at(
             "/api/instances/:id/submit",
