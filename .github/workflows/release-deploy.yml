@@ -143,6 +143,7 @@ jobs:
   verify:
     name: Verify public HTTPS
     needs: deploy
+    if: "!cancelled() && needs.deploy.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
