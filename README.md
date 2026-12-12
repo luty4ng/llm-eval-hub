@@ -118,9 +118,11 @@ docker compose -f compose.server.yaml --env-file .env up -d
 
 ### GitHub Tag 自动发布到 Luty Server
 
-在 `main` 上的提交推送 `vX.Y.Z` Tag 后，GitHub Actions 会构建并检查 Docker 镜像，把镜像附到 GitHub Release。部署作业由带 `luty-server` 标签的 Linux x64 自托管 Runner 执行。它使用 `/srv/llm-eval-hub` 的 Compose 配置，核对镜像的校验和及提交号，替换服务后核对本机健康接口。最后由 GitHub 托管 Runner 验证公开 HTTPS 接口返回同一个 Tag 和提交号。
+在 `main` 上的提交推送 `vX.Y.Z` Tag 后，GitHub Actions 会构建并检查 Docker 镜像，把镜像附到 GitHub Release。带 `llm-eval-hub-deploy` 标签的 Linux x64 自托管 Runner 调用服务器上的部署命令。该命令核对最新发布镜像的校验和与 Tag 提交号，使用 `/srv/llm-eval-hub` 的 Compose 配置替换服务。本机健康检查通过后记录新镜像，最后由 GitHub 托管 Runner 核对公网 HTTPS 接口的版本。
 
-首次接入时，在仓库的 **Settings → Actions → Runners → New self-hosted runner** 选择 Linux x64，在目标环境完成注册并添加 `luty-server` 标签。部署 Runner 需要访问本项目的 Compose 配置及 Docker。GitHub 的 `production` 环境仅接受发布 Tag，外部贡献者的工作流需要审核。
+首次接入时，在仓库的 **Settings → Actions → Runners → New self-hosted runner** 选择 Linux x64，为专用系统账号注册 Runner，添加 `llm-eval-hub-deploy` 标签。由服务器管理员将 [部署脚本](./deploy/apply-release.sh) 安装到 `/usr/local/sbin/llm-eval-hub-deploy`，文件归属 `root:root`，权限为 `0755`。通过 `visudo` 为 Runner 账号授予这条命令的非交互 sudo 权限。Runner 账号只需调用部署命令。
+
+GitHub 的 `production` 环境允许发布 Tag 和 `main`。也可以从 `main` 手动运行工作流，填入最新的发布 Tag 来补跑部署。外部贡献者的工作流需要审核。
 
 ---
 

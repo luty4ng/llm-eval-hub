@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [luty-server]
+  labels: [llm-eval-hub-deploy]

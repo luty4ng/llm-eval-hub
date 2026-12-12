@@ -5,12 +5,19 @@ on:
     branches: [main]
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Latest published release tag to deploy
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -89,15 +96,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    outputs:
-      digest: ${{ steps.asset.outputs.digest }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: release-image
 
       - name: Publish GitHub Release
-        id: asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -110,13 +114,16 @@ jobs:
           digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
             --jq '.assets[] | select(.name == "llm-eval-hub-linux-amd64.tar.gz") | .digest')"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   deploy:
     name: Deploy to Luty Server
     needs: publish
-    runs-on: [self-hosted, linux, x64, luty-server]
-    timeout-minutes: 15
+    if: >-
+      !cancelled() &&
+      (needs.publish.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: [self-hosted, linux, x64, llm-eval-hub-deploy]
+    timeout-minutes: 60
     permissions: {}
     environment:
       name: production
@@ -125,40 +132,13 @@ jobs:
       group: llm-eval-hub-production
       cancel-in-progress: false
     steps:
-      - name: Load image and verify the deployed release
+      - name: Apply published image
         env:
-          EXPECTED_DIGEST: ${{ needs.publish.outputs.digest }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
           test "$(hostname -s)" = luty-server
-          archive="$(mktemp)"
-          trap 'rm -f -- "$archive"' EXIT
-          release_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
-          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
-            --retry 3 --max-time 180 --output "$archive" "$release_url/llm-eval-hub-linux-amd64.tar.gz"
-          printf '%s  %s\n' "${EXPECTED_DIGEST#sha256:}" "$archive" | sha256sum --check --status
-          docker load --input "$archive"
-          release_image="llm-eval-hub:$GITHUB_REF_NAME"
-          image_revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$release_image")"
-          test "$image_revision" = "$GITHUB_SHA"
-
-          cd /srv/llm-eval-hub
-          compose=(docker compose --project-directory /srv/llm-eval-hub -f compose.server.yaml --env-file .env)
-          image="$("${compose[@]}" config --format json | jq -er '.services.app.image')"
-          previous_container="$("${compose[@]}" ps --all --quiet app)"
-          previous_image="$(docker inspect --format '{{.Image}}' "$previous_container")"
-          docker tag "$release_image" "$image"
-          if "${compose[@]}" up --detach --no-deps --pull never --wait --wait-timeout 100 app \
-            && curl --fail --silent --show-error --max-time 8 http://127.0.0.1:48400/api/health \
-              | jq -e --arg version "$GITHUB_REF_NAME" --arg revision "$GITHUB_SHA" \
-                '.status == "ok" and .version == $version and .revision == $revision'; then
-            echo "Luty Server is running $GITHUB_REF_NAME ($GITHUB_SHA)."
-          else
-            echo "::error::The new release failed its health check. Restoring the previous image."
-            docker tag "$previous_image" "$image"
-            "${compose[@]}" up --detach --no-deps --pull never --wait --wait-timeout 100 app
-            exit 1
-          fi
+          sudo -n /usr/local/sbin/llm-eval-hub-deploy "$RELEASE_TAG"
 
   verify:
     name: Verify public HTTPS
@@ -168,16 +148,24 @@ jobs:
     permissions: {}
     steps:
       - name: Check the version served over HTTPS
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
+          revision="$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            revision="$(curl -fsS --max-time 15 \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$RELEASE_TAG" | jq -er .sha)"
+          fi
           for attempt in {1..20}; do
             if curl --fail --silent --show-error --max-time 5 \
-              "https://llmeval.luty.tech/api/health?revision=$GITHUB_SHA" \
-              | jq -e --arg version "$GITHUB_REF_NAME" --arg revision "$GITHUB_SHA" \
+              "https://llmeval.luty.tech/api/health?revision=$revision" \
+              | jq -e --arg version "$RELEASE_TAG" --arg revision "$revision" \
                 '.status == "ok" and .version == $version and .revision == $revision'; then
               exit 0
             fi
             sleep 5
           done
-          echo "::error::The public endpoint did not serve $GITHUB_REF_NAME ($GITHUB_SHA)."
+          echo "::error::The public endpoint did not serve $RELEASE_TAG ($revision)."
           exit 1
