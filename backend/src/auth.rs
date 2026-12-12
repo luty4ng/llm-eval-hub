@@ -14,7 +14,7 @@ use poem::{
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteExecutor, SqlitePool};
 use uuid::Uuid;
 
 use crate::{
@@ -59,6 +59,7 @@ pub struct UserPublic {
     pub is_admin: bool,
     pub is_founder: bool,
     pub github_login: Option<String>,
+    pub has_password: bool,
     pub created_at: String,
 }
 
@@ -123,6 +124,12 @@ pub struct RegisterReq {
 pub struct LoginReq {
     pub username: String,
     pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordReq {
+    pub current_password: String,
+    pub new_password: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +202,33 @@ pub async fn verify_password(password: String, hash: String) -> AppResult<bool> 
     .map_err(AppError::internal)?
 }
 
+fn validate_password_length(password: &str) -> AppResult<()> {
+    if !(6..=128).contains(&password.len()) {
+        return Err(AppError::bad_request("密码长度须为 6–128 位"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn confirm_password(
+    state: &AppState,
+    user_id: &str,
+    password: String,
+) -> AppResult<String> {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?1")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await?;
+    if hash.trim().is_empty() {
+        return Err(AppError::bad_request(
+            "当前账号通过 GitHub 创建，未设置站内密码",
+        ));
+    }
+    if !verify_password(password, hash.clone()).await? {
+        return Err(AppError::unauthorized("当前密码不正确"));
+    }
+    Ok(hash)
+}
+
 pub(crate) fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
@@ -226,29 +260,47 @@ pub(crate) async fn create_session(
     jar: &CookieJar,
     user_id: &str,
 ) -> AppResult<()> {
+    let token = insert_session(&state.db, user_id, None).await?;
+    set_session_cookie(state, jar, token);
+    Ok(())
+}
+
+async fn insert_session<'e>(
+    executor: impl SqliteExecutor<'e>,
+    user_id: &str,
+    expected_password_hash: Option<&str>,
+) -> AppResult<String> {
     let token = random_hex(32);
     let token_hash = hash_token(&token);
     let now = Utc::now();
     let expires_at = (now + Duration::days(SESSION_TTL_DAYS)).to_rfc3339();
     let created_at = now.to_rfc3339();
 
-    sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+    let inserted = sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+         SELECT ?1, id, ?3, ?4 FROM users
+         WHERE id = ?2 AND (?5 IS NULL OR password_hash = ?5)",
     )
     .bind(&token_hash)
     .bind(user_id)
     .bind(&expires_at)
     .bind(&created_at)
-    .execute(&state.db)
+    .bind(expected_password_hash)
+    .execute(executor)
     .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(AppError::unauthorized("用户名或密码不正确"));
+    }
+    Ok(token)
+}
 
+fn set_session_cookie(state: &AppState, jar: &CookieJar, token: String) {
     jar.add(make_cookie(
         SESSION_COOKIE,
         token,
         SESSION_TTL_DAYS,
         state.cfg.cookie_secure,
     ));
-    Ok(())
 }
 
 fn clear_cookie(state: &AppState, jar: &CookieJar, name: &str) {
@@ -274,7 +326,7 @@ pub async fn fetch_user_by_id(state: &AppState, user_id: &str) -> AppResult<Opti
     let user = sqlx::query_as::<_, UserPublic>(
         "SELECT id, username, display_name, bio, avatar_hue,
                 CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
-                is_admin, is_founder, github_login, created_at
+                is_admin, is_founder, github_login, trim(password_hash) != '' AS has_password, created_at
          FROM users
          WHERE id = ?1",
     )
@@ -293,7 +345,7 @@ pub async fn current_user_opt(state: &AppState, jar: &CookieJar) -> AppResult<Op
     let user = sqlx::query_as::<_, UserPublic>(
         "SELECT u.id, u.username, u.display_name, u.bio, u.avatar_hue,
                 CASE WHEN u.avatar_file IS NOT NULL AND u.avatar_file != '' THEN '/api/avatars/' || u.avatar_file ELSE NULL END AS avatar_url,
-                u.is_admin, u.is_founder, u.github_login, u.created_at
+                u.is_admin, u.is_founder, u.github_login, trim(u.password_hash) != '' AS has_password, u.created_at
          FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?1 AND s.expires_at > ?2",
@@ -555,9 +607,7 @@ pub async fn register(
     Json(req): Json<RegisterReq>,
 ) -> AppResult<Json<MeResp>> {
     let username = normalize_username(&req.username)?;
-    if req.password.len() < 6 || req.password.len() > 128 {
-        return Err(AppError::bad_request("密码长度须为 6–128 位"));
-    }
+    validate_password_length(&req.password)?;
     let display_name = req
         .display_name
         .as_deref()
@@ -614,6 +664,7 @@ pub async fn register(
         is_admin,
         is_founder,
         github_login: None,
+        has_password: true,
         created_at,
     };
 
@@ -645,7 +696,8 @@ pub async fn login(
     let row = sqlx::query_as::<_, LoginRow>(
         "SELECT id, username, display_name, bio, avatar_hue,
                 CASE WHEN avatar_file IS NOT NULL AND avatar_file != '' THEN '/api/avatars/' || avatar_file ELSE NULL END AS avatar_url,
-                is_admin, is_founder, github_login, created_at, password_hash
+                is_admin, is_founder, github_login, trim(password_hash) != '' AS has_password,
+                created_at, password_hash
          FROM users WHERE username = ?1",
     )
     .bind(&username)
@@ -665,11 +717,12 @@ pub async fn login(
             "该账号通过 GitHub 创建且未设置站内密码，请使用 GitHub 登录",
         ));
     }
-    if !verify_password(req.password, password_hash).await? {
+    if !verify_password(req.password, password_hash.clone()).await? {
         return Err(invalid());
     }
 
-    create_session(state, jar, &user.id).await?;
+    let token = insert_session(&state.db, &user.id, Some(&password_hash)).await?;
+    set_session_cookie(state, jar, token);
     let claimed_count = bind_guest_to_user(state, jar, &user.id).await?;
 
     Ok(Json(MeResp {
@@ -677,6 +730,46 @@ pub async fn login(
         guest: None,
         claimed_count,
     }))
+}
+
+#[handler]
+pub async fn change_password(
+    Data(state): Data<&AppState>,
+    jar: &CookieJar,
+    Json(req): Json<ChangePasswordReq>,
+) -> AppResult<StatusCode> {
+    let user = require_user(state, jar).await?;
+    validate_password_length(&req.new_password)?;
+    let old_hash = confirm_password(state, &user.id, req.current_password).await?;
+    let new_hash = hash_password(req.new_password).await?;
+    let token_hash = session_hash(jar)?;
+
+    let mut tx = state.db.begin().await?;
+    let updated = sqlx::query(
+        "UPDATE users SET password_hash = ?1
+         WHERE id = ?2 AND password_hash = ?3
+           AND EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?4 AND user_id = ?2 AND expires_at > ?5)",
+    )
+    .bind(&new_hash)
+    .bind(&user.id)
+    .bind(&old_hash)
+    .bind(&token_hash)
+    .bind(Utc::now().to_rfc3339())
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::unauthorized("登录状态已失效，请重新登录"));
+    }
+
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?1")
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await?;
+    let token = insert_session(&mut *tx, &user.id, None).await?;
+    tx.commit().await?;
+    set_session_cookie(state, jar, token);
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[handler]

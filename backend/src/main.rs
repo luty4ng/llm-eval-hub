@@ -18,7 +18,7 @@ use poem::{
     http::{StatusCode, header},
     listener::TcpListener,
     middleware::CookieJarManager,
-    patch, post,
+    patch, post, put,
     web::{Data, Json},
 };
 use serde_json::json;
@@ -36,7 +36,14 @@ async fn health(Data(state): Data<&AppState>) -> (StatusCode, Json<serde_json::V
         .fetch_one(&state.db)
         .await
     {
-        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
+        Ok(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "status": "ok",
+                "version": env::var("APP_RELEASE_TAG").unwrap_or_else(|_| "dev".into()),
+                "revision": env::var("APP_REVISION").unwrap_or_else(|_| "unknown".into()),
+            })),
+        ),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "status": "db_unavailable" })),
@@ -162,6 +169,7 @@ async fn main() -> Result<()> {
         .at("/api/auth/login", post(auth::login))
         .at("/api/auth/logout", post(auth::logout))
         .at("/api/auth/me", get(auth::me).patch(auth::update_me))
+        .at("/api/auth/me/password", put(auth::change_password))
         .at(
             "/api/auth/me/avatar",
             post(auth::upload_avatar).delete(auth::delete_avatar),
