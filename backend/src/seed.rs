@@ -113,7 +113,7 @@ pub async fn seed_if_empty(state: &AppState) -> anyhow::Result<()> {
         "INSERT INTO eval_topics (id, slug, title, summary, prompt, acceptance_criteria, category, tags, author_user_id, created_at, updated_at)
          VALUES (?1, 'neon-roguelite-arena', '单文件 Canvas 霓虹肉鸽弹幕生存游戏',
                  '考察 Coding Agent 在单次任务中完成完整游戏循环、肉鸽三选一构筑、Web Audio 合成与打击感打磨的综合工程力。',
-                 ?2, ?3, 'game_dev', ?4, ?5, ?6, ?7)",
+                 ?2, ?3, 'game', ?4, ?5, ?6, ?7)",
     )
     .bind(&topic1_id)
     .bind(prompt1)
@@ -158,7 +158,7 @@ pub async fn seed_if_empty(state: &AppState) -> anyhow::Result<()> {
         "INSERT INTO eval_topics (id, slug, title, summary, prompt, acceptance_criteria, category, tags, author_user_id, created_at, updated_at)
          VALUES (?1, 'webgl2-procedural-terrain', 'WebGL 2 程序化地形与动态水面着色器',
                  '硬核图形学与 GLSL 300 es 评测题：零 Three.js 依赖手写程序化山脉、动态水面反射与交互式大气光照。',
-                 ?2, ?3, 'shader', ?4, ?5, ?6, ?7)",
+                 ?2, ?3, 'tech_test', ?4, ?5, ?6, ?7)",
     )
     .bind(&topic2_id)
     .bind("请不使用 Three.js 等上层引擎，仅使用原生 WebGL 2 + GLSL 300 es 构建一个可交互的程序化岛屿地形与动态水面演示页。支持高度图分层材质、动态法线水面、菲涅尔高光、轨道相机与太阳高度角实时滑块，并输出自包含 HTML 报告与源码。")
@@ -197,7 +197,7 @@ pub async fn seed_if_empty(state: &AppState) -> anyhow::Result<()> {
         "INSERT INTO eval_topics (id, slug, title, summary, prompt, acceptance_criteria, category, tags, author_user_id, created_at, updated_at)
          VALUES (?1, 'btree-sql-index-sandbox', 'B+ 树与 SQL 索引执行计划可视化沙盒',
                  '考察 Agent 对数据结构正确性、步进动画状态机以及高信息密度教学界面的把控能力。',
-                 ?2, ?3, 'algorithm', ?4, ?5, ?6, ?7)",
+                 ?2, ?3, 'tech_test', ?4, ?5, ?6, ?7)",
     )
     .bind(&topic3_id)
     .bind("请实现一个浏览器可运行的 B+ 树与 SQL 索引执行计划交互式沙盒：支持动态插入/删除键、可视化展示节点分裂与叶子链表范围扫描，并对比全表扫描、二级索引回表与覆盖索引的磁盘页读取次数。")

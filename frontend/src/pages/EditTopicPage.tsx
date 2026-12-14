@@ -1,6 +1,7 @@
 import { ClipboardList, FileText, Plus, Shapes, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type AcceptanceCriterion, type TopicDetail, type TopicUpdate } from '../api';
+import { TOPIC_CATEGORIES, categoryLabel } from '../categories';
 import { EvaluationEditor, editorButton, editorField, editorInput, editorSection } from '../components/EvaluationEditor';
 
 const sections = [
@@ -83,15 +84,14 @@ function TopicEditor({ topic, saved, onSaved, onNavigate }: {
             <div className="grid gap-4 sm:grid-cols-2">
               <label className={editorField}>
                 分类
-                <input className={editorInput} name="category" defaultValue={topic.category} list="eval-topic-categories" required />
-                <datalist id="eval-topic-categories">
-                  <option value="general">通用</option>
-                  <option value="game_dev">游戏开发</option>
-                  <option value="frontend">前端</option>
-                  <option value="fullstack">全栈</option>
-                  <option value="shader">着色器</option>
-                  <option value="algorithm">算法</option>
-                </datalist>
+                <select className={editorInput} name="category" defaultValue={topic.category} required>
+                  {TOPIC_CATEGORIES.map((category) => (
+                    <option key={category.id} value={category.id}>{category.label}</option>
+                  ))}
+                  {!TOPIC_CATEGORIES.some((category) => category.id === topic.category) && (
+                    <option value={topic.category}>{categoryLabel(topic.category)}</option>
+                  )}
+                </select>
               </label>
               <div className={editorField}>
                 <label htmlFor="topic-tags">标签</label>

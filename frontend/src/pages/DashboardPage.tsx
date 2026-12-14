@@ -7,6 +7,7 @@ import {
   api, formatDuration, formatRelativeTime, formatTokens,
   type DashboardInstance, type DashboardPageData, type DashboardTopic,
 } from '../api';
+import { categoryLabel } from '../categories';
 
 export type DashboardView = 'instances' | 'topics';
 type Navigate = (path: string) => void;
@@ -17,10 +18,6 @@ type PageResult =
 const control = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-line px-3 text-sm font-semibold text-ink transition-colors hover:border-line-strong hover:bg-subtle disabled:pointer-events-none disabled:opacity-45';
 const grid = 'grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3';
 const card = 'flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface px-5 pt-5 transition-colors hover:border-line-strong focus-within:border-line-strong';
-const labels: Record<string, string> = {
-  general: '通用', game_dev: '游戏开发', shader: '着色器', frontend: '前端',
-  algorithm: '算法', fullstack: '全栈', tooling: '开发工具',
-};
 
 function CardActions({ path, title, updatedAt, onNavigate }: {
   path: string; title: string; updatedAt: string; onNavigate: Navigate;
@@ -90,7 +87,7 @@ function TopicCard({ item, onNavigate }: { item: DashboardTopic; onNavigate: Nav
       <div className="flex min-h-6 items-center justify-between gap-2 text-xs text-ink-2">
         <span className="flex min-w-0 items-center gap-1.5">
           <Layers3 size={15} className="shrink-0" aria-hidden="true" />
-          <span className="truncate">{labels[item.category] ?? item.category}</span>
+          <span className="truncate">{categoryLabel(item.category)}</span>
         </span>
         <span className="shrink-0 font-mono-num">{item.instance_count} 条评测</span>
       </div>

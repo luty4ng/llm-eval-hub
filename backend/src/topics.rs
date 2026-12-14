@@ -17,6 +17,9 @@ use crate::{
     state::AppState,
 };
 
+pub const TOPIC_CATEGORIES: [&str; 4] = ["tech_test", "modeling_test", "ui_test", "game"];
+pub const DEFAULT_TOPIC_CATEGORY: &str = "tech_test";
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AcceptanceCriterion {
     pub id: String,
@@ -134,6 +137,7 @@ pub struct UpdateTopicReq {
     pub title: Option<String>,
     pub summary: Option<String>,
     pub prompt: Option<String>,
+    /// One of `tech_test` (技术测试), `modeling_test` (建模测试), `ui_test` (UI测试), `game` (游戏).
     pub category: Option<String>,
     pub tags: Option<Vec<String>>,
     pub acceptance_criteria: Option<Vec<AcceptanceCriterionInput>>,
@@ -261,6 +265,20 @@ pub fn slugify(raw: &str) -> String {
         trimmed.chars().take(48).collect()
     } else {
         format!("topic-{}", &Uuid::new_v4().to_string()[..8])
+    }
+}
+
+fn normalize_category(raw: Option<&str>) -> AppResult<String> {
+    let category = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_TOPIC_CATEGORY);
+    if TOPIC_CATEGORIES.contains(&category) {
+        Ok(category.to_owned())
+    } else {
+        Err(AppError::bad_request(
+            "主题分类须为 tech_test、modeling_test、ui_test、game 之一",
+        ))
     }
 }
 
@@ -670,13 +688,7 @@ pub async fn create_topic_internal(
         base_slug
     };
 
-    let category = req
-        .category
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("general")
-        .to_owned();
+    let category = normalize_category(req.category.as_deref())?;
     let tags = normalize_tags(req.tags);
     let criteria = normalize_criteria(req.acceptance_criteria);
     let now = Utc::now().to_rfc3339();
@@ -804,11 +816,10 @@ pub async fn update_topic_for_actor(
         }
         None => row.prompt,
     };
-    let category = req
-        .category
-        .map(|v| v.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(row.category);
+    let category = match req.category.as_deref().map(str::trim) {
+        Some(value) if !value.is_empty() => normalize_category(Some(value))?,
+        _ => row.category,
+    };
     let tags = match req.tags {
         Some(v) => serde_json::to_string(&normalize_tags(Some(v))).unwrap_or_else(|_| "[]".to_owned()),
         None => row.tags,

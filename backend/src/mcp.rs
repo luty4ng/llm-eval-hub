@@ -56,7 +56,7 @@ impl AuthUser {
 struct ListTopicsArgs {
     /// Optional search keyword across title, summary, prompt, and tags.
     q: Option<String>,
-    /// Optional category filter, e.g. `game_dev`, `shader`, `frontend`, `algorithm`, `fullstack`.
+    /// Optional category filter: `tech_test` (技术测试), `modeling_test` (建模测试), `ui_test` (UI测试), `game` (游戏).
     category: Option<String>,
     /// Maximum topics to return (1-50, defaults to 20).
     limit: Option<i64>,
@@ -128,7 +128,7 @@ struct CreateTopicArgs {
     slug: Option<String>,
     /// Optional short summary (up to 280 chars).
     summary: Option<String>,
-    /// Optional category, e.g. `game_dev`, `shader`, `frontend`, `algorithm`, `fullstack`, `general`.
+    /// Optional category: `tech_test` (技术测试), `modeling_test` (建模测试), `ui_test` (UI测试), or `game` (游戏). Defaults to `tech_test`.
     category: Option<String>,
     /// Optional tags (up to 5).
     tags: Option<Vec<String>>,
@@ -1057,7 +1057,7 @@ mod tests {
                             "slug": "cloth-sim",
                             "summary": "Real-time PBD cloth benchmark",
                             "prompt": "Build a WebGL2 PBD cloth simulation.",
-                            "category": "shader",
+                            "category": "tech_test",
                             "tags": ["WebGL2", "Physics"],
                             "acceptance_criteria": [
                                 {"title": "60 FPS simulation", "weight": 50}
