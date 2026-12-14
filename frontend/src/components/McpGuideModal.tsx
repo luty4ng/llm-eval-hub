@@ -6,7 +6,7 @@ interface McpGuideModalProps {
   onOpenSettings?: () => void;
 }
 
-type ClientTab = 'generic' | 'codex' | 'antigravity' | 'pi' | 'dsh';
+type ClientTab = 'generic' | 'claude' | 'codex' | 'antigravity' | 'pi';
 
 export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
   const [tab, setTab] = useState<ClientTab>('generic');
@@ -54,6 +54,11 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         2,
       ),
     },
+    claude: {
+      label: 'Claude Code',
+      title: '终端命令 · claude mcp add',
+      code: `claude mcp add --transport http --scope user llm-eval-hub ${mcpUrl}`,
+    },
     codex: {
       label: 'Codex',
       title: '~/.codex/config.toml',
@@ -89,17 +94,6 @@ export function McpGuideModal({ onClose, onOpenSettings }: McpGuideModalProps) {
         null,
         2,
       ),
-    },
-    dsh: {
-      label: 'DSH',
-      title: 'cordis.patch.yml',
-      code: `- insert:
-  - id: mcp-llm-eval-hub
-    name: '@deepseek-ai/dsh-mcp-client'
-    config:
-      serverName: llm-eval-hub
-      transport: streamable-http
-      url: ${mcpUrl}`,
     },
   };
 
