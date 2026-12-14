@@ -1,5 +1,7 @@
+import { ListFilter } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type GuestPublic, type TopicCard, type UserPublic } from '../api';
+import { TOPIC_CATEGORIES } from '../categories';
 import { TopicWorkspace } from '../components/TopicWorkspace';
 
 interface ExplorePageProps {
@@ -36,8 +38,13 @@ export function ExplorePage({
   const [listBump, setListBump] = useState(0);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(() =>
+    TOPIC_CATEGORIES.map((category) => category.id),
+  );
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const tabRailRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,10 +75,46 @@ export function ExplorePage({
     };
   }, [searchQuery, refreshKey, retryCount, listBump]);
 
+  const allCategoriesSelected = selectedCategories.length === TOPIC_CATEGORIES.length;
+  const visibleTopics = allCategoriesSelected
+    ? topics
+    : topics.filter((topic) => selectedCategories.includes(topic.category));
+
   const activeSlug =
-    selectedSlug && topics.some((t) => t.slug === selectedSlug)
+    selectedSlug && visibleTopics.some((t) => t.slug === selectedSlug)
       ? selectedSlug
-      : (topics[0]?.slug ?? selectedSlug ?? null);
+      : (visibleTopics[0]?.slug ?? (allCategoriesSelected ? (selectedSlug ?? null) : null));
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterOpen]);
+
+  function toggleCategory(id: string) {
+    setSelectedCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return TOPIC_CATEGORIES.map((category) => category.id).filter((cid) => next.has(cid));
+    });
+  }
+
+  function selectAllCategories() {
+    setSelectedCategories(TOPIC_CATEGORIES.map((category) => category.id));
+  }
 
   const updateScrollEdges = useCallback(() => {
     const el = tabRailRef.current;
@@ -104,7 +147,7 @@ export function ExplorePage({
       el.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', updateScrollEdges);
     };
-  }, [topics.length, updateScrollEdges]);
+  }, [visibleTopics.length, updateScrollEdges]);
 
   // Keep active tab visible inside scroll rail
   useEffect(() => {
@@ -146,7 +189,7 @@ export function ExplorePage({
             className="no-scrollbar flex min-w-0 flex-1 flex-nowrap items-center overflow-x-auto py-0.5"
           >
             <div className="mx-auto flex flex-nowrap items-center gap-2">
-              {topics.map((topic) => {
+              {visibleTopics.map((topic) => {
                 const active = topic.slug === activeSlug;
                 return (
                   <button
@@ -186,6 +229,72 @@ export function ExplorePage({
               ›
             </button>
           )}
+
+          <div ref={filterRef} className="relative shrink-0">
+            <button
+              type="button"
+              aria-label={
+                allCategoriesSelected
+                  ? '按分类筛选主题'
+                  : `按分类筛选主题（已选 ${selectedCategories.length}/${TOPIC_CATEGORIES.length}）`
+              }
+              title="按分类筛选主题"
+              aria-haspopup="true"
+              aria-expanded={filterOpen}
+              aria-controls="topic-category-filter"
+              onClick={() => setFilterOpen((open) => !open)}
+              className={`relative inline-flex h-10 w-9 items-center justify-center rounded-md border transition-colors ${
+                allCategoriesSelected
+                  ? 'border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink'
+                  : 'border-accent bg-accent-soft text-accent-soft-ink'
+              }`}
+            >
+              <ListFilter size={16} aria-hidden="true" />
+              {!allCategoriesSelected && (
+                <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-mono-num text-[9px] font-bold leading-none text-accent-ink">
+                  {selectedCategories.length}
+                </span>
+              )}
+            </button>
+
+            {filterOpen && (
+              <div
+                id="topic-category-filter"
+                role="group"
+                aria-label="按分类筛选主题"
+                className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-md border border-line-strong bg-surface p-1.5 shadow-xl"
+              >
+                <div className="flex items-center justify-between px-2 py-1">
+                  <span className="text-xs font-semibold text-ink">分类筛选</span>
+                  <button
+                    type="button"
+                    onClick={selectAllCategories}
+                    disabled={allCategoriesSelected}
+                    className="text-[11px] font-medium text-accent-soft-ink hover:underline disabled:cursor-default disabled:text-ink-3 disabled:no-underline"
+                  >
+                    全选
+                  </button>
+                </div>
+                {TOPIC_CATEGORIES.map((category) => {
+                  const checked = selectedCategories.includes(category.id);
+                  return (
+                    <label
+                      key={category.id}
+                      className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-2 text-xs font-medium text-ink transition-colors hover:bg-subtle"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCategory(category.id)}
+                        className="h-4 w-4 cursor-pointer accent-[var(--accent)]"
+                      />
+                      <span>{category.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 
@@ -214,15 +323,29 @@ export function ExplorePage({
         ) : !activeSlug ? (
           <div className="rounded-md border border-dashed border-line bg-surface px-6 py-14 text-center">
             <h2 className="text-sm font-bold text-ink">
-              {searchQuery.trim() ? '无匹配主题' : '暂无评测主题'}
+              {topics.length > 0 && !allCategoriesSelected
+                ? '当前筛选下无主题'
+                : searchQuery.trim()
+                  ? '无匹配主题'
+                  : '暂无评测主题'}
             </h2>
-            <button
-              type="button"
-              onClick={onOpenCreateTopic}
-              className="mt-4 min-h-9 rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
-            >
-              新建评测主题
-            </button>
+            {topics.length > 0 && !allCategoriesSelected ? (
+              <button
+                type="button"
+                onClick={selectAllCategories}
+                className="mt-4 min-h-9 rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
+              >
+                重置筛选
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenCreateTopic}
+                className="mt-4 min-h-9 rounded-md bg-accent px-4 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
+              >
+                新建评测主题
+              </button>
+            )}
           </div>
         ) : (
           <TopicWorkspace

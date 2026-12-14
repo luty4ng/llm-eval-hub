@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type GuestPublic, type TopicDetail, type UserPublic } from '../api';
+import { DEFAULT_TOPIC_CATEGORY, TOPIC_CATEGORIES, type TopicCategory } from '../categories';
 import { InfoTip } from './InfoTip';
 
 interface CreateTopicModalProps {
@@ -11,6 +12,7 @@ interface CreateTopicModalProps {
 
 export function CreateTopicModal({ user, guest, onClose, onCreated }: CreateTopicModalProps) {
   const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<TopicCategory>(DEFAULT_TOPIC_CATEGORY);
   const [prompt, setPrompt] = useState('');
   const [guestNickname, setGuestNickname] = useState(guest?.nickname ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +37,7 @@ export function CreateTopicModal({ user, guest, onClose, onCreated }: CreateTopi
     try {
       const topic = await api.createTopic({
         title: title.trim(),
+        category,
         prompt: prompt.trim(),
         guest_nickname: !user && guestNickname.trim() ? guestNickname.trim() : undefined,
       });
@@ -90,6 +93,22 @@ export function CreateTopicModal({ user, guest, onClose, onCreated }: CreateTopi
               placeholder="例如：单文件物理弹珠台游戏与音效合成"
               className="h-10 w-full rounded-md border border-line bg-subtle px-3 text-sm text-ink placeholder:text-ink-3 focus:border-line-strong focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label htmlFor="topic-category" className="mb-1.5 block text-xs font-semibold text-ink">
+              分类
+            </label>
+            <select
+              id="topic-category"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as TopicCategory)}
+              className="h-10 w-full rounded-md border border-line bg-subtle px-3 text-sm text-ink focus:border-line-strong focus:outline-none"
+            >
+              {TOPIC_CATEGORIES.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+            </select>
           </div>
 
           <div>

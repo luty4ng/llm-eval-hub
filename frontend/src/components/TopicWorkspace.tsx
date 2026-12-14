@@ -8,6 +8,7 @@ import {
   type TopicDetail,
   type UserPublic,
 } from '../api';
+import { categoryLabel } from '../categories';
 import { getTierMeta, type TierId } from '../tiers';
 import { AddInstanceModal } from './AddInstanceModal';
 import { CommentsPanel } from './CommentsPanel';
@@ -211,6 +212,9 @@ export function TopicWorkspace({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base font-bold leading-snug text-ink sm:text-lg">{topic.title}</h1>
+              <span className="inline-flex items-center rounded border border-line bg-subtle px-1.5 py-0.5 text-[11px] font-semibold text-ink-2">
+                {categoryLabel(topic.category)}
+              </span>
               {isAdmin && (
                 <span className="inline-flex items-center gap-1 rounded bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent-soft-ink">
                   拖拽调级
